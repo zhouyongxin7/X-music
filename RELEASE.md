@@ -1,7 +1,7 @@
 # X music 发布流程
 
-- 版本：`2.2.0`
-- 安装包：`XMusic-2.2.0-Setup.exe`
+- 版本：`26.12.10`
+- 安装包：`XMusic-26.12.10-Setup.exe`
 - 仅从当前源码完整构建（`npm run build:win`），不复用旧安装包或旧 `dist/`。
 
 ## 发布前检查
