@@ -8,7 +8,7 @@ X music 是一款 Windows 桌面沉浸式音乐播放器，把搜索播放、歌
 
 ## 当前版本
 
-当前版本：`26.12.10`（日期版，2026 年 12 月 10 日发布）
+当前版本：`26.12.11`（日期版，2026 年 12 月 11 日发布）
 
 ## 核心特性
 
@@ -76,7 +76,7 @@ X music 是一款 Windows 桌面沉浸式音乐播放器，把搜索播放、歌
 
 ### 安装
 
-1. 从 [Releases](https://github.com/zhouyongxin7/X-music/releases) 下载 `XMusic-26.12.10-Setup.exe`。
+1. 从 [Releases](https://github.com/zhouyongxin7/X-music/releases) 下载 `XMusic-26.12.11-Setup.exe`。
 2. 双击安装。默认安装到 `D:\XMusic`（按 D–Z 顺序选择第一个存在的盘；电脑没有 D–Z 盘时才落到 `C:\XMusic`）；安装目录页可以修改，选盘符根目录时会自动补成 `盘符:\XMusic`。
 3. 安装完成后用桌面快捷方式启动，开始菜单也有快捷方式。
 4. 安装包未签名：如果 Windows 拦截，右键安装包 → 属性 → 勾选解除锁定后再安装。
