@@ -98,10 +98,10 @@ function testWindowVisibilityAndSystemWakeGuards() {
   assert.match(visibilityBlock, /win\.__xmusicIntentionalHide === true/, 'tray intentional hide must be skipped');
   assert.match(visibilityBlock, /win\.__xmusicExpectedVisible === false/, 'explicitly hidden windows must not be restored');
   assert.match(visibilityBlock, /fullDesktopModeHostVisibilityTransitionDepth > 0/, 'desktop embedding transitions must be skipped');
-  assert.match(visibilityBlock, /fullDesktopModeRuntime\.getStatus\('main-window-visibility-guard'\)\.enabled === true/, 'desktop mode must not be pulled back above Explorer');
+  assert.match(visibilityBlock, /(?:fullDesktopModeRuntime|getFullDesktopModeRuntime\(\))\.getStatus\('main-window-visibility-guard'\)\.enabled === true/, 'desktop mode must not be pulled back above Explorer');
   assert.match(visibilityBlock, /function shouldRestoreUnexpectedMainWindowMinimize\(win\)/, 'unexpected minimize must have a dedicated guard');
   assert.match(visibilityBlock, /win\.__xmusicIntentionalMinimize === true/, 'explicit user minimize must remain minimized');
-  assert.match(visibilityBlock, /fullDesktopModeRuntime\.getStatus\('main-window-minimize-guard'\)\.enabled === true/, 'desktop embedding must not be disturbed by minimize recovery');
+  assert.match(visibilityBlock, /(?:fullDesktopModeRuntime|getFullDesktopModeRuntime\(\))\.getStatus\('main-window-minimize-guard'\)\.enabled === true/, 'desktop embedding must not be disturbed by minimize recovery');
   assert.match(visibilityBlock, /return win\.isMinimized\(\)/, 'only an actually minimized window may enter minimize recovery');
   assert.match(visibilityBlock, /restoreUnexpectedMainWindowMinimize\(win, reason\)/, 'the visibility watchdog must recover unexplained minimize state');
   assert.match(visibilityBlock, /win\.isVisible\(\)/, 'visible windows must not be shown again');

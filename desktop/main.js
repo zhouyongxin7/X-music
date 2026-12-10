@@ -15,16 +15,33 @@ const {
   registerLocalMusicScheme,
 } = require('./local-music-library');
 const { BuiltInPlaylistLibrary } = require('./built-in-playlist-library');
-const { WallpaperEngineRuntime } = require('./wallpaper-engine-runtime');
-const { FullDesktopModeRuntime } = require('./full-desktop-mode-runtime');
+// wallpaper-engine-runtime / full-desktop-mode-runtime 不再顶层 require，见下方懒构造。
 const {
   LoginEasterEggGate,
   LOGIN_EASTER_EGG_GATE_VERSION,
   LOGIN_EASTER_EGG_STATE_FILE,
 } = require('./login-easter-egg-gate');
-const { extractKugouAuth } = require('../kugou-api');
-const { qishuiCookieHasLogin } = require('../qishui-api');
-const { clearSpotifyToken } = require('../spotify-api');
+// 懒加载：以下音源 API 模块体积大（kugou-api 90KB / qishui-api 135KB / spotify-api 62KB），
+// 冷启动时不解析，首次调用时才 require（qishui-qr-login 已是函数内懒加载的先例）。
+// 调用方继续用同名函数，无需改调用点。
+let kugouApiModule = null;
+function getKugouApi() {
+  if (!kugouApiModule) kugouApiModule = require('../kugou-api');
+  return kugouApiModule;
+}
+function extractKugouAuth(...args) { return getKugouApi().extractKugouAuth(...args); }
+let qishuiApiModule = null;
+function getQishuiApi() {
+  if (!qishuiApiModule) qishuiApiModule = require('../qishui-api');
+  return qishuiApiModule;
+}
+function qishuiCookieHasLogin(...args) { return getQishuiApi().qishuiCookieHasLogin(...args); }
+let spotifyApiModule = null;
+function getSpotifyApi() {
+  if (!spotifyApiModule) spotifyApiModule = require('../spotify-api');
+  return spotifyApiModule;
+}
+function clearSpotifyToken(...args) { return getSpotifyApi().clearSpotifyToken(...args); }
 
 registerWallpaperEngineScheme(protocol);
 registerLocalMusicScheme(protocol);
@@ -164,21 +181,37 @@ const localMusicLibrary = new LocalMusicLibrary({ userDataPath: STABLE_USER_DATA
 const builtInPlaylistLibrary = new BuiltInPlaylistLibrary({ userDataPath: STABLE_USER_DATA_PATH });
 const localMusicImportCapabilities = new Map();
 const wallpaperEngineLibrary = new WallpaperEngineLibrary({ userDataPath: STABLE_USER_DATA_PATH });
-const wallpaperEngineRuntime = new WallpaperEngineRuntime({
-  library: wallpaperEngineLibrary,
-  desktopCapturer,
-  hostElevationProbe: systemMemory.probeProcessElevation,
-  nativeTempPath: NATIVE_HELPER_TEMP_PATH,
-});
-const fullDesktopModeRuntime = new FullDesktopModeRuntime({
-  screen,
-  platform: process.platform,
-  execFileImpl: execFile,
-  nativeTempPath: NATIVE_HELPER_TEMP_PATH,
-  beforePassive: ({ win, reason }) => prepareWallpaperEngineProjectPreviewBeforeDesktopEmbedding(win, reason),
-  requestReconcile: (reason) => reconcileFullDesktopMode(reason),
-  onStatus: (status) => broadcastDesktopWallpaperStatus(status),
-});
+// 桌面模式 runtime 懒构造：模块解析 + 构造都推迟到首次使用（进入桌面模式 / 壁纸引擎相关操作时）。
+// 调用方一律走 getWallpaperEngineRuntime() / getFullDesktopModeRuntime()，不要直接引用实例变量。
+let cachedWallpaperEngineRuntime = null;
+function getWallpaperEngineRuntime() {
+  if (!cachedWallpaperEngineRuntime) {
+    const { WallpaperEngineRuntime } = require('./wallpaper-engine-runtime');
+    cachedWallpaperEngineRuntime = new WallpaperEngineRuntime({
+      library: wallpaperEngineLibrary,
+      desktopCapturer,
+      hostElevationProbe: systemMemory.probeProcessElevation,
+      nativeTempPath: NATIVE_HELPER_TEMP_PATH,
+    });
+  }
+  return cachedWallpaperEngineRuntime;
+}
+let cachedFullDesktopModeRuntime = null;
+function getFullDesktopModeRuntime() {
+  if (!cachedFullDesktopModeRuntime) {
+    const { FullDesktopModeRuntime } = require('./full-desktop-mode-runtime');
+    cachedFullDesktopModeRuntime = new FullDesktopModeRuntime({
+      screen,
+      platform: process.platform,
+      execFileImpl: execFile,
+      nativeTempPath: NATIVE_HELPER_TEMP_PATH,
+      beforePassive: ({ win, reason }) => prepareWallpaperEngineProjectPreviewBeforeDesktopEmbedding(win, reason),
+      requestReconcile: (reason) => reconcileFullDesktopMode(reason),
+      onStatus: (status) => broadcastDesktopWallpaperStatus(status),
+    });
+  }
+  return cachedFullDesktopModeRuntime;
+}
 let wallpaperEngineCaptureSourceId = '';
 let wallpaperEngineCaptureGrant = null;
 let gestureCameraPermissionGrant = null;
@@ -813,7 +846,7 @@ function isTrustedWallpaperEngineIpc(event) {
 function broadcastDesktopWallpaperStatus(status) {
   if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.webContents || mainWindow.webContents.isDestroyed()) return;
   mainWindow.webContents.send('xmusic-wallpaper-runtime-state', {
-    ...(status || fullDesktopModeRuntime.getStatus('broadcast')),
+    ...(status || getFullDesktopModeRuntime().getStatus('broadcast')),
     recoveryTrayAvailable: !!tray,
     escapeShortcutRegistered: fullDesktopEscapeRegistered === true,
   });
@@ -821,7 +854,7 @@ function broadcastDesktopWallpaperStatus(status) {
 }
 
 function wallpaperEngineProvidesDesktopBackdrop() {
-  const status = wallpaperEngineRuntime.getStatus();
+  const status = getWallpaperEngineRuntime().getStatus();
   return !!(status && status.active === true
     && status.captureMode === 'dwm-thumbnail'
     && status.dwmSurfaceReady === true
@@ -865,7 +898,7 @@ function createWallpaperEngineCaptureGrant(result, operation, options = {}) {
 function getWallpaperEngineCaptureGrant() {
   const grant = wallpaperEngineCaptureGrant;
   if (!grant) return null;
-  const active = wallpaperEngineRuntime.getStatus();
+  const active = getWallpaperEngineRuntime().getStatus();
   if (Date.now() > grant.expiresAt || !active || !active.active || active.sessionId !== grant.sessionId) {
     clearWallpaperEngineCaptureGrant(grant.sessionId);
     return null;
@@ -880,7 +913,7 @@ function isTransientWallpaperEngineCaptureError(value) {
 
 function resetWallpaperEngineCaptureGrantForRetry(grant) {
   if (!grant || wallpaperEngineCaptureGrant !== grant) return false;
-  const active = wallpaperEngineRuntime.getStatus();
+  const active = getWallpaperEngineRuntime().getStatus();
   if (!active || !active.active || active.sessionId !== grant.sessionId) return false;
   grant.requestStarted = false;
   grant.expiresAt = Date.now() + WALLPAPER_ENGINE_CAPTURE_GRANT_MS;
@@ -1093,11 +1126,11 @@ async function prepareWallpaperEngineProjectPreviewBeforeDesktopEmbedding(win, r
   if (!ensureFullDesktopModeRecoveryTray()) {
     return { ok: false, error: 'FULL_DESKTOP_RECOVERY_TRAY_UNAVAILABLE' };
   }
-  if (wallpaperEngineRuntime.pending) {
+  if (getWallpaperEngineRuntime().pending) {
     return { ok: false, error: 'WALLPAPER_ENGINE_DESKTOP_TRANSITION_BUSY' };
   }
 
-  const activeSession = wallpaperEngineRuntime.active || null;
+  const activeSession = getWallpaperEngineRuntime().active || null;
   const sessionId = String(activeSession && activeSession.sessionId || '');
   if (activeSession && !/^[a-f0-9]{24}$/i.test(sessionId)) {
     return { ok: false, error: 'WALLPAPER_ENGINE_DESKTOP_SESSION_INVALID' };
@@ -1118,9 +1151,9 @@ async function prepareWallpaperEngineProjectPreviewBeforeDesktopEmbedding(win, r
     };
   }
 
-  if (wallpaperEngineRuntime.pending
-    || (activeSession && wallpaperEngineRuntime.active !== activeSession)
-    || (!activeSession && wallpaperEngineRuntime.active)) {
+  if (getWallpaperEngineRuntime().pending
+    || (activeSession && getWallpaperEngineRuntime().active !== activeSession)
+    || (!activeSession && getWallpaperEngineRuntime().active)) {
     return { ok: false, error: 'WALLPAPER_ENGINE_DESKTOP_TRANSITION_BUSY' };
   }
   if (!activeSession) {
@@ -1134,7 +1167,7 @@ async function prepareWallpaperEngineProjectPreviewBeforeDesktopEmbedding(win, r
 
   const helperProcess = activeSession.dwmSurfaceProcess || null;
   const helperExit = waitForWallpaperEngineHelperExit(helperProcess);
-  const stopPromise = wallpaperEngineRuntime.stop(sessionId);
+  const stopPromise = getWallpaperEngineRuntime().stop(sessionId);
   wallpaperEngineHostVisibilityStopPromise = stopPromise;
   let stopped;
   try {
@@ -1147,8 +1180,8 @@ async function prepareWallpaperEngineProjectPreviewBeforeDesktopEmbedding(win, r
   }
   const helperExited = await helperExit;
   if (!stopped || stopped.stopped !== true
-    || wallpaperEngineRuntime.active != null
-    || wallpaperEngineRuntime.pending != null) {
+    || getWallpaperEngineRuntime().active != null
+    || getWallpaperEngineRuntime().pending != null) {
     return {
       ok: false,
       error: String(stopped && stopped.reason || 'FULL_DESKTOP_WALLPAPER_ENGINE_SUSPEND_FAILED'),
@@ -1180,7 +1213,7 @@ function stopWallpaperEngineRuntimeForRenderer(reason = '') {
   wallpaperEngineCaptureOperation += 1;
   cancelWallpaperEngineHostBoundsRestart();
   clearWallpaperEngineCaptureGrant();
-  return wallpaperEngineRuntime.stop().catch((error) => {
+  return getWallpaperEngineRuntime().stop().catch((error) => {
     console.warn('[Wallpaper Engine] renderer cleanup failed:', reason || 'renderer-reset', error && error.message || error);
     return { ok: false, stopped: false, error: String(error && (error.message || error.name) || error || 'WALLPAPER_ENGINE_STOP_FAILED') };
   });
@@ -1199,14 +1232,14 @@ function finishWallpaperEngineVisibleHostResume(win) {
     clearTimeout(wallpaperEngineHostVisibilityResumeTimer);
     wallpaperEngineHostVisibilityResumeTimer = null;
   }
-  const desktopMode = fullDesktopModeRuntime.getStatus('wallpaper-engine-resume-finished');
+  const desktopMode = getFullDesktopModeRuntime().getStatus('wallpaper-engine-resume-finished');
   setMainWindowBackgroundThrottling(win, desktopMode.enabled === true ? false : MAIN_WINDOW_BACKGROUND_THROTTLING);
 }
 
 function suspendWallpaperEngineForHiddenHost(win, reason = 'hidden') {
   if (!win || win.isDestroyed()) return Promise.resolve({ ok: true, stopped: false });
   const normalizedReason = String(reason || 'hidden').toLowerCase();
-  const runtimeStatus = wallpaperEngineRuntime.getStatus();
+  const runtimeStatus = getWallpaperEngineRuntime().getStatus();
   if (/^minimi[sz]e(?:d)?$/.test(normalizedReason)
     && runtimeStatus
     && runtimeStatus.active === true
@@ -1244,13 +1277,13 @@ function suspendWallpaperEngineForHiddenHost(win, reason = 'hidden') {
 }
 
 function resumeWallpaperEngineForVisibleHost(win, reason = 'visible') {
-  const desktopMode = fullDesktopModeRuntime.getStatus('wallpaper-engine-visible-host');
+  const desktopMode = getFullDesktopModeRuntime().getStatus('wallpaper-engine-visible-host');
   if (appQuitting || (desktopMode.enabled === true
     && (desktopMode.interactive !== true || desktopMode.phase !== 'interactive'))) return;
   if (!wallpaperEngineHostVisibilitySuspended) {
     if (!wallpaperEngineHostVisibilityResidentMinimized) return;
     wallpaperEngineHostVisibilityResidentMinimized = false;
-    const residentStatus = wallpaperEngineRuntime.getStatus();
+    const residentStatus = getWallpaperEngineRuntime().getStatus();
     if (!residentStatus || residentStatus.active !== true || residentStatus.captureMode !== 'dwm-thumbnail') return;
     setMainWindowBackgroundThrottling(win, false);
     syncWallpaperEngineDesktopIconLayering(`resident-${reason || 'visible'}`).catch(() => false);
@@ -1308,7 +1341,7 @@ function resumeWallpaperEngineForVisibleHost(win, reason = 'visible') {
 }
 
 function fullDesktopIconLayeringDesired(reason = '') {
-  const status = fullDesktopModeRuntime.getStatus(reason || 'dwm-icon-layering');
+  const status = getFullDesktopModeRuntime().getStatus(reason || 'dwm-icon-layering');
   return status.enabled === true
     && status.interactive === true
     && status.coexisting === true
@@ -1321,7 +1354,7 @@ function isEscapeAccelerator(value) {
 }
 
 function requestFullDesktopEscapeExit(reason = 'escape-key') {
-  const status = fullDesktopModeRuntime.getStatus(`${reason}-request`);
+  const status = getFullDesktopModeRuntime().getStatus(`${reason}-request`);
   if (fullDesktopEscapeExitPending
     || (status.enabled !== true && fullDesktopEnablePending !== true)) return false;
   fullDesktopEscapeExitPending = true;
@@ -1388,7 +1421,7 @@ function unregisterFullDesktopEscapeShortcut() {
 }
 
 function syncFullDesktopEscapeShortcut(reason = 'desktop-state') {
-  const status = fullDesktopModeRuntime.getStatus(reason);
+  const status = getFullDesktopModeRuntime().getStatus(reason);
   if (status.enabled === true || fullDesktopEnablePending === true) registerFullDesktopEscapeShortcut();
   else unregisterFullDesktopEscapeShortcut();
 }
@@ -1399,11 +1432,11 @@ function syncWallpaperEngineDesktopIconLayering(reason = 'desktop-state', desire
       ? desiredOverride
       : fullDesktopIconLayeringDesired(`${reason}-queued`);
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      const active = wallpaperEngineRuntime.getStatus();
+      const active = getWallpaperEngineRuntime().getStatus();
       if (!active || active.active !== true || !active.sessionId
         || active.captureMode !== 'dwm-thumbnail') return true;
       try {
-        const updated = await wallpaperEngineRuntime.updateDwmDesktopIconLayering(active.sessionId, desired);
+        const updated = await getWallpaperEngineRuntime().updateDwmDesktopIconLayering(active.sessionId, desired);
         if (updated === true) return true;
       } catch (error) {
         console.warn('[FullDesktopMode] DWM desktop-icon layering sync failed:', reason, error && error.message || error);
@@ -1419,7 +1452,7 @@ function syncWallpaperEngineDesktopIconLayering(reason = 'desktop-state', desire
 
 function syncWallpaperEngineWithFullDesktopMode(win, reason = 'desktop-state') {
   if (!win || win.isDestroyed()) return;
-  const desktopMode = fullDesktopModeRuntime.getStatus(reason);
+  const desktopMode = getFullDesktopModeRuntime().getStatus(reason);
   // Passive WorkerW mode keeps the selected project's static preview and no
   // native WE session. Returning to the top-level interactive host restarts the
   // same saved engine selection through the existing renderer lifecycle.
@@ -1447,13 +1480,13 @@ async function enableFullDesktopMode(win, options = {}) {
     if (enableOperation !== fullDesktopEnableOperation || fullDesktopEnablePending !== true) {
       return { ok: false, enabled: false, cancelled: true, error: 'FULL_DESKTOP_ENABLE_CANCELLED' };
     }
-    return await fullDesktopModeRuntime.enable(win, options);
+    return await getFullDesktopModeRuntime().enable(win, options);
   } finally {
     if (enableOperation === fullDesktopEnableOperation) fullDesktopEnablePending = false;
     await syncWallpaperEngineDesktopIconLayering('enable-settled').catch(() => false);
     fullDesktopModeHostVisibilityTransitionDepth = Math.max(0, fullDesktopModeHostVisibilityTransitionDepth - 1);
     syncWallpaperEngineWithFullDesktopMode(win, 'enable-settled');
-    if (fullDesktopModeRuntime.getStatus('enable-settled-cleanup').enabled !== true) {
+    if (getFullDesktopModeRuntime().getStatus('enable-settled-cleanup').enabled !== true) {
       releaseFullDesktopModeRecoveryTray();
     }
     syncFullDesktopEscapeShortcut('enable-settled-escape');
@@ -1464,12 +1497,12 @@ async function setFullDesktopModeInteractive(value, reason = 'interaction-change
   fullDesktopModeHostVisibilityTransitionDepth += 1;
   try {
     if (value === true) await syncWallpaperEngineDesktopIconLayering(`${reason}-coexist-preflight`, true);
-    return await fullDesktopModeRuntime.setInteractive(value, reason);
+    return await getFullDesktopModeRuntime().setInteractive(value, reason);
   } finally {
     await syncWallpaperEngineDesktopIconLayering(`${reason}-settled`).catch(() => false);
     fullDesktopModeHostVisibilityTransitionDepth = Math.max(0, fullDesktopModeHostVisibilityTransitionDepth - 1);
     syncWallpaperEngineWithFullDesktopMode(mainWindow, `${reason}-settled`);
-    if (fullDesktopModeRuntime.getStatus(`${reason}-cleanup`).enabled !== true) {
+    if (getFullDesktopModeRuntime().getStatus(`${reason}-cleanup`).enabled !== true) {
       releaseFullDesktopModeRecoveryTray();
     }
     syncFullDesktopEscapeShortcut(`${reason}-escape`);
@@ -1479,14 +1512,14 @@ async function setFullDesktopModeInteractive(value, reason = 'interaction-change
 async function toggleFullDesktopModeInteraction(reason = 'interaction-toggled') {
   fullDesktopModeHostVisibilityTransitionDepth += 1;
   try {
-    const before = fullDesktopModeRuntime.getStatus(`${reason}-before`);
+    const before = getFullDesktopModeRuntime().getStatus(`${reason}-before`);
     if (before.interactive !== true) await syncWallpaperEngineDesktopIconLayering(`${reason}-coexist-preflight`, true);
-    return await fullDesktopModeRuntime.toggleInteractive(reason);
+    return await getFullDesktopModeRuntime().toggleInteractive(reason);
   } finally {
     await syncWallpaperEngineDesktopIconLayering(`${reason}-settled`).catch(() => false);
     fullDesktopModeHostVisibilityTransitionDepth = Math.max(0, fullDesktopModeHostVisibilityTransitionDepth - 1);
     syncWallpaperEngineWithFullDesktopMode(mainWindow, `${reason}-settled`);
-    if (fullDesktopModeRuntime.getStatus(`${reason}-cleanup`).enabled !== true) {
+    if (getFullDesktopModeRuntime().getStatus(`${reason}-cleanup`).enabled !== true) {
       releaseFullDesktopModeRecoveryTray();
     }
     syncFullDesktopEscapeShortcut(`${reason}-escape`);
@@ -1498,14 +1531,14 @@ async function disableFullDesktopMode(reason = 'disabled') {
   fullDesktopEnablePending = false;
   fullDesktopModeHostVisibilityTransitionDepth += 1;
   try {
-    return await fullDesktopModeRuntime.disable(reason);
+    return await getFullDesktopModeRuntime().disable(reason);
   } finally {
     // Keep icon layering active until the host is detached back to a verified
     // top-level HWND; only then restore the ordinary host/surface/source chain.
     await syncWallpaperEngineDesktopIconLayering(`${reason}-settled`).catch(() => false);
     fullDesktopModeHostVisibilityTransitionDepth = Math.max(0, fullDesktopModeHostVisibilityTransitionDepth - 1);
     syncWallpaperEngineWithFullDesktopMode(mainWindow, `${reason}-settled`);
-    if (fullDesktopModeRuntime.getStatus(`${reason}-cleanup`).enabled !== true) {
+    if (getFullDesktopModeRuntime().getStatus(`${reason}-cleanup`).enabled !== true) {
       releaseFullDesktopModeRecoveryTray();
     }
     syncFullDesktopEscapeShortcut(`${reason}-escape`);
@@ -1515,12 +1548,12 @@ async function disableFullDesktopMode(reason = 'disabled') {
 async function reconcileFullDesktopMode(reason = 'display-change') {
   fullDesktopModeHostVisibilityTransitionDepth += 1;
   try {
-    return await fullDesktopModeRuntime.reconcile(reason);
+    return await getFullDesktopModeRuntime().reconcile(reason);
   } finally {
     await syncWallpaperEngineDesktopIconLayering(`${reason}-settled`).catch(() => false);
     fullDesktopModeHostVisibilityTransitionDepth = Math.max(0, fullDesktopModeHostVisibilityTransitionDepth - 1);
     syncWallpaperEngineWithFullDesktopMode(mainWindow, `${reason}-settled`);
-    if (fullDesktopModeRuntime.getStatus(`${reason}-cleanup`).enabled !== true) {
+    if (getFullDesktopModeRuntime().getStatus(`${reason}-cleanup`).enabled !== true) {
       releaseFullDesktopModeRecoveryTray();
     }
     syncFullDesktopEscapeShortcut(`${reason}-escape`);
@@ -1529,7 +1562,7 @@ async function reconcileFullDesktopMode(reason = 'display-change') {
 
 function scheduleWallpaperEngineHostBoundsRestart(win, reason = 'bounds-changed') {
   if (!win || win.isDestroyed()) return;
-  const status = wallpaperEngineRuntime.getStatus();
+  const status = getWallpaperEngineRuntime().getStatus();
   // The DWM surface helper follows the authoritative host HWND and resizes the
   // source in place. Restarting the Scene here would discard native parallax
   // state and reintroduce the old capture-only lifecycle on every drag.
@@ -1561,7 +1594,7 @@ function scheduleWallpaperEngineHostBoundsRestart(win, reason = 'bounds-changed'
   wallpaperEngineHostBoundsRestartTimer = setTimeout(() => {
     wallpaperEngineHostBoundsRestartTimer = null;
     if (wallpaperEngineHostBoundsStopPromise !== job || job.started === true) return;
-    const currentBeforePrepare = wallpaperEngineRuntime.getStatus();
+    const currentBeforePrepare = getWallpaperEngineRuntime().getStatus();
     if (!currentBeforePrepare || currentBeforePrepare.active !== true
       || String(currentBeforePrepare.sessionId || '') !== job.sessionId) {
       wallpaperEngineHostBoundsStopPromise = null;
@@ -1573,7 +1606,7 @@ function scheduleWallpaperEngineHostBoundsRestart(win, reason = 'bounds-changed'
     clearWallpaperEngineCaptureGrant();
     job.promise = prepareWallpaperEngineRendererHostBoundsFrame(job.sessionId, job.reason)
       .then(async (prepared) => {
-        const current = wallpaperEngineRuntime.getStatus();
+        const current = getWallpaperEngineRuntime().getStatus();
         const stale = wallpaperEngineHostBoundsStopPromise !== job
           || wallpaperEngineHostBoundsOperation !== job.boundsOperation
           || wallpaperEngineCaptureOperation !== job.captureOperation
@@ -1602,7 +1635,7 @@ function scheduleWallpaperEngineHostBoundsRestart(win, reason = 'bounds-changed'
           };
         }
         try {
-          const stopped = await wallpaperEngineRuntime.stop(job.sessionId);
+          const stopped = await getWallpaperEngineRuntime().stop(job.sessionId);
           return { ok: true, frozen: true, stopped: !!(stopped && stopped.stopped), result: stopped };
         } catch (error) {
           return {
@@ -1697,7 +1730,7 @@ function configureLocalAppPermissions() {
       }
       grant.requestStarted = true;
       if (grant.kind === 'dwm-glass') {
-        const current = wallpaperEngineRuntime.getStatus();
+        const current = getWallpaperEngineRuntime().getStatus();
         const source = grant.captureSource;
         const sourceMatch = /^window:(\d+):\d+$/.exec(String(source && source.id || ''));
         if (wallpaperEngineCaptureGrant !== grant
@@ -1715,13 +1748,13 @@ function configureLocalAppPermissions() {
         reply({ video: source });
         return;
       }
-      let refreshed = typeof wallpaperEngineRuntime.refreshActiveSource === 'function'
-        ? await wallpaperEngineRuntime.refreshActiveSource(grant.sessionId, {
+      let refreshed = typeof getWallpaperEngineRuntime().refreshActiveSource === 'function'
+        ? await getWallpaperEngineRuntime().refreshActiveSource(grant.sessionId, {
           timeoutMs: 1600,
           pollIntervalMs: 80,
           includeSource: true,
         })
-        : wallpaperEngineRuntime.getStatus();
+        : getWallpaperEngineRuntime().getStatus();
       let source = refreshed && refreshed.captureSource;
       if (wallpaperEngineCaptureGrant !== grant
         || !refreshed
@@ -1733,13 +1766,13 @@ function configureLocalAppPermissions() {
         return;
       }
       if (refreshed.sourceWindowAligned !== true || String(refreshed.sourceId) !== String(grant.sourceId || '')) {
-        await wallpaperEngineRuntime.embedActiveWindow(grant.sessionId, {
+        await getWallpaperEngineRuntime().embedActiveWindow(grant.sessionId, {
           hostWindowId: nativeWindowHandleDecimal(mainWindow),
           hostExecutable: process.execPath,
           cornerRadius: wallpaperEngineHostCornerRadius(mainWindow),
           desktopIconLayering: fullDesktopIconLayeringDesired('wallpaper-engine-source-refresh'),
         });
-        refreshed = await wallpaperEngineRuntime.refreshActiveSource(grant.sessionId, {
+        refreshed = await getWallpaperEngineRuntime().refreshActiveSource(grant.sessionId, {
           timeoutMs: 1600,
           pollIntervalMs: 80,
           includeSource: true,
@@ -1884,7 +1917,7 @@ function getWindowState(win) {
     hasDisplayOnRight: false,
     displayBounds: null,
   };
-  const desktopMode = fullDesktopModeRuntime.getStatus('window-state');
+  const desktopMode = getFullDesktopModeRuntime().getStatus('window-state');
   return {
     isMaximized: win.isMaximized(),
     isNativeFullScreen: win.isFullScreen(),
@@ -2091,7 +2124,7 @@ function focusMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   mainWindow.__xmusicIntentionalHide = false;
   markMainWindowExpectedVisible(mainWindow, true, 'focus-main-window');
-  const desktopMode = fullDesktopModeRuntime.getStatus('focus-main-window');
+  const desktopMode = getFullDesktopModeRuntime().getStatus('focus-main-window');
   if (desktopMode.enabled === true) {
     setFullDesktopModeInteractive(true, 'focus-main-window').catch((error) => {
       console.warn('[FullDesktopMode] focus failed:', error && error.message || error);
@@ -2120,7 +2153,7 @@ function createOrUpdateTray() {
       return;
     }
   }
-  const desktopMode = fullDesktopModeRuntime.getStatus('tray-menu');
+  const desktopMode = getFullDesktopModeRuntime().getStatus('tray-menu');
   const menu = Menu.buildFromTemplate([
     { label: `显示 ${APP_NAME}`, click: () => focusMainWindow() },
     {
@@ -2153,7 +2186,7 @@ function ensureFullDesktopModeRecoveryTray() {
 }
 
 function releaseFullDesktopModeRecoveryTray() {
-  if (fullDesktopModeRuntime.getStatus('release-recovery-tray').enabled === true) return false;
+  if (getFullDesktopModeRuntime().getStatus('release-recovery-tray').enabled === true) return false;
   if (closeBehavior === 'tray') {
     if (tray) createOrUpdateTray();
     return false;
@@ -3927,7 +3960,7 @@ function closeOverlayWindows(reason = 'overlay-close') {
 
 ipcMain.handle('desktop-window-minimize', async (event) => {
   const win = getSenderWindow(event);
-  if (win === mainWindow && fullDesktopModeRuntime.getStatus('window-minimize').enabled === true) {
+  if (win === mainWindow && getFullDesktopModeRuntime().getStatus('window-minimize').enabled === true) {
     return setFullDesktopModeInteractive(false, 'window-minimize');
   }
   if (win === mainWindow) armMainWindowMinimizeIntent(win, 'renderer-window-control');
@@ -3939,7 +3972,7 @@ ipcMain.handle('desktop-window-restore', async (event) => {
   const win = getSenderWindow(event);
   if (!win || win.isDestroyed()) return null;
   if (win === mainWindow) clearMainWindowMinimizeIntent(win);
-  if (win === mainWindow && fullDesktopModeRuntime.getStatus('window-restore').enabled === true) {
+  if (win === mainWindow && getFullDesktopModeRuntime().getStatus('window-restore').enabled === true) {
     await setFullDesktopModeInteractive(true, 'window-restore');
     return getWindowState(win);
   }
@@ -3953,7 +3986,7 @@ ipcMain.handle('desktop-window-restore', async (event) => {
 
 ipcMain.handle('desktop-window-toggle-maximize', (event) => {
   const win = getSenderWindow(event);
-  if (win === mainWindow && fullDesktopModeRuntime.getStatus('window-toggle-maximize').enabled === true) {
+  if (win === mainWindow && getFullDesktopModeRuntime().getStatus('window-toggle-maximize').enabled === true) {
     return getWindowState(win);
   }
   toggleFullscreen(win);
@@ -3962,7 +3995,7 @@ ipcMain.handle('desktop-window-toggle-maximize', (event) => {
 
 ipcMain.handle('desktop-window-toggle-fullscreen', (event) => {
   const win = getSenderWindow(event);
-  if (win === mainWindow && fullDesktopModeRuntime.getStatus('window-toggle-fullscreen').enabled === true) {
+  if (win === mainWindow && getFullDesktopModeRuntime().getStatus('window-toggle-fullscreen').enabled === true) {
     return getWindowState(win);
   }
   toggleFullscreen(win);
@@ -3971,7 +4004,7 @@ ipcMain.handle('desktop-window-toggle-fullscreen', (event) => {
 
 ipcMain.handle('desktop-window-exit-fullscreen-windowed', (event) => {
   const win = getSenderWindow(event);
-  if (win === mainWindow && fullDesktopModeRuntime.getStatus('window-exit-fullscreen').enabled === true) {
+  if (win === mainWindow && getFullDesktopModeRuntime().getStatus('window-exit-fullscreen').enabled === true) {
     return getWindowState(win);
   }
   exitFullscreenToWindow(win);
@@ -3987,7 +4020,7 @@ ipcMain.on('xmusic-full-desktop-icon-shields', (event, payload = {}) => {
   const rects = payload && payload.enabled === true && payload.interactive === true
     ? payload.rects
     : [];
-  fullDesktopModeRuntime.updateIconShields(
+  getFullDesktopModeRuntime().updateIconShields(
     Array.isArray(rects) ? rects : [],
     payload && payload.viewport && typeof payload.viewport === 'object' ? payload.viewport : {}
   );
@@ -3995,23 +4028,23 @@ ipcMain.on('xmusic-full-desktop-icon-shields', (event, payload = {}) => {
 
 ipcMain.handle('xmusic-full-desktop-set-icons-visible', async (event, visible) => {
   if (!isTrustedMainWindowIpc(event)) return { ok: false, error: 'DESKTOP_MODE_UNTRUSTED_SENDER' };
-  return fullDesktopModeRuntime.setDesktopIconsVisible(visible !== false, 'renderer-icons-visible');
+  return getFullDesktopModeRuntime().setDesktopIconsVisible(visible !== false, 'renderer-icons-visible');
 });
 
 ipcMain.handle('xmusic-full-desktop-set-software-lock', async (event, locked) => {
   if (!isTrustedMainWindowIpc(event)) return { ok: false, error: 'DESKTOP_MODE_UNTRUSTED_SENDER' };
-  return fullDesktopModeRuntime.setSoftwareInteractionLocked(locked === true, 'renderer-software-lock');
+  return getFullDesktopModeRuntime().setSoftwareInteractionLocked(locked === true, 'renderer-software-lock');
 });
 
 const ordinaryWindowImeFocusRepairs = new WeakMap();
 
 ipcMain.handle('xmusic-full-desktop-request-keyboard-focus', async (event, reason) => {
   if (!isTrustedMainWindowIpc(event)) return { ok: false, error: 'UNTRUSTED_KEYBOARD_FOCUS_REQUEST' };
-  const focusResult = fullDesktopModeRuntime.requestKeyboardFocus(
+  const focusResult = getFullDesktopModeRuntime().requestKeyboardFocus(
     `renderer-${String(reason || 'pointerdown').replace(/[^a-z0-9_-]+/gi, '-').slice(0, 64)}`
   );
   if (focusResult && focusResult.ok) return focusResult;
-  const desktopStatus = fullDesktopModeRuntime.getStatus('renderer-keyboard-focus-fallback');
+  const desktopStatus = getFullDesktopModeRuntime().getStatus('renderer-keyboard-focus-fallback');
   if (desktopStatus && desktopStatus.enabled) {
     return { ok: false, focused: false, error: 'DESKTOP_KEYBOARD_FOCUS_INACTIVE', status: desktopStatus };
   }
@@ -4051,7 +4084,7 @@ ipcMain.handle('xmusic-full-desktop-request-keyboard-focus', async (event, reaso
 
 ipcMain.on('xmusic-full-desktop-pointer-route', (event, payload = {}) => {
   if (!isTrustedMainWindowIpc(event)) return;
-  fullDesktopModeRuntime.updatePointerRoute({
+  getFullDesktopModeRuntime().updatePointerRoute({
     overSoftwareUi: payload && payload.overSoftwareUi === true,
     overDesktopControls: payload && payload.overDesktopControls === true,
   }, 'renderer-pointer-route');
@@ -4061,7 +4094,8 @@ ipcMain.handle('xmusic-get-gpu-diagnostics', () => {
   return getGpuDiagnostics();
 });
 
-ipcMain.handle('xmusic-memory-get-snapshot', async () => {
+ipcMain.handle('xmusic-memory-get-snapshot', async (event) => {
+  if (!isTrustedMainWindowIpc(event)) return { ok: false, error: 'UNTRUSTED_SENDER' };
   try {
     return {
       ok: true,
@@ -4079,7 +4113,8 @@ ipcMain.handle('xmusic-memory-get-snapshot', async () => {
   }
 });
 
-ipcMain.handle('xmusic-memory-configure-auto', async (_event, payload = {}) => {
+ipcMain.handle('xmusic-memory-configure-auto', async (event, payload = {}) => {
+  if (!isTrustedMainWindowIpc(event)) return { ok: false, error: 'UNTRUSTED_SENDER' };
   memoryAutoState = normalizeMemoryAutoState(payload);
   syncMemoryAutoTimer();
   if (memoryAutoState.enabled && payload.runNow === true && !isMainWindowForegroundVisible()) {
@@ -4093,11 +4128,13 @@ ipcMain.handle('xmusic-memory-configure-auto', async (_event, payload = {}) => {
   };
 });
 
-ipcMain.handle('xmusic-memory-trim-app', async (_event, payload = {}) => {
+ipcMain.handle('xmusic-memory-trim-app', async (event, payload = {}) => {
+  if (!isTrustedMainWindowIpc(event)) return { ok: false, error: 'UNTRUSTED_SENDER' };
   return trimAppMemoryNow(payload.reason || 'renderer');
 });
 
-ipcMain.handle('xmusic-memory-purge-system', async (_event, payload = {}) => {
+ipcMain.handle('xmusic-memory-purge-system', async (event, payload = {}) => {
+  if (!isTrustedMainWindowIpc(event)) return { ok: false, error: 'UNTRUSTED_SENDER' };
   const mask = systemMemory.normalizeMask(payload && payload.mask);
   const autoElevate = payload && payload.autoElevate === true;
   try {
@@ -4169,7 +4206,7 @@ ipcMain.handle('xmusic-wallpaper-engine-list', async (event, payload = {}) => {
   try {
     if (!isTrustedWallpaperEngineIpc(event)) return { ok: false, projects: [], count: 0, error: 'WALLPAPER_ENGINE_UNTRUSTED_CALLER' };
     const snapshot = await wallpaperEngineLibrary.list({ force: payload && payload.force === true });
-    const runtime = await wallpaperEngineRuntime.probe(payload && payload.force === true);
+    const runtime = await getWallpaperEngineRuntime().probe(payload && payload.force === true);
     return { ...snapshot, runtime };
   } catch (error) {
     return { ok: false, projects: [], count: 0, error: error.message || 'WALLPAPER_ENGINE_SCAN_FAILED' };
@@ -4197,7 +4234,7 @@ ipcMain.handle('xmusic-wallpaper-engine-open-project-details', async (event, pay
     let revealError = '';
     if (target === 'we') {
       try {
-        await wallpaperEngineRuntime.revealWorkshop(workshopId);
+        await getWallpaperEngineRuntime().revealWorkshop(workshopId);
         return { ok: true, opened: 'wallpaper-engine', workshopId };
       } catch (error) {
         revealError = error && (error.code || error.message) || 'WALLPAPER_ENGINE_REVEAL_FAILED';
@@ -4230,7 +4267,7 @@ ipcMain.handle('xmusic-wallpaper-engine-choose-directory', async (event) => {
       : await dialog.showOpenDialog(options);
     if (result.canceled || !result.filePaths || !result.filePaths[0]) return { ok: true, canceled: true };
     const snapshot = await wallpaperEngineLibrary.addManualRoot(result.filePaths[0]);
-    const runtime = await wallpaperEngineRuntime.probe(false);
+    const runtime = await getWallpaperEngineRuntime().probe(false);
     return { ...snapshot, runtime, canceled: false };
   } catch (error) {
     return { ok: false, canceled: false, projects: [], count: 0, error: error.message || 'WALLPAPER_ENGINE_IMPORT_FAILED' };
@@ -4254,7 +4291,7 @@ ipcMain.handle('xmusic-wallpaper-engine-choose-project-file', async (event) => {
     if (result.canceled || !result.filePaths || !result.filePaths[0]) return { ok: true, canceled: true };
     const selected = path.resolve(result.filePaths[0]);
     const snapshot = await wallpaperEngineLibrary.addManualProjectFile(selected);
-    const runtime = await wallpaperEngineRuntime.probe(false);
+    const runtime = await getWallpaperEngineRuntime().probe(false);
     return { ...snapshot, runtime, canceled: false };
   } catch (error) {
     return { ok: false, canceled: false, projects: [], count: 0, error: error.message || 'WALLPAPER_ENGINE_IMPORT_PROJECT_FAILED' };
@@ -4265,7 +4302,7 @@ ipcMain.handle('xmusic-wallpaper-engine-remove-directory', async (event, rootId)
   try {
     if (!isTrustedWallpaperEngineIpc(event)) return { ok: false, projects: [], count: 0, error: 'WALLPAPER_ENGINE_UNTRUSTED_CALLER' };
     const snapshot = await wallpaperEngineLibrary.removeManualRoot(rootId);
-    const runtime = await wallpaperEngineRuntime.probe(false);
+    const runtime = await getWallpaperEngineRuntime().probe(false);
     return { ...snapshot, runtime };
   } catch (error) {
     return { ok: false, projects: [], count: 0, error: error.message || 'WALLPAPER_ENGINE_REMOVE_ROOT_FAILED' };
@@ -4275,8 +4312,8 @@ ipcMain.handle('xmusic-wallpaper-engine-remove-directory', async (event, rootId)
 ipcMain.handle('xmusic-wallpaper-engine-runtime-status', async (event, payload = {}) => {
   try {
     if (!isTrustedWallpaperEngineIpc(event)) return { ok: false, available: false, error: 'WALLPAPER_ENGINE_UNTRUSTED_CALLER' };
-    const probe = await wallpaperEngineRuntime.probe(payload && payload.force === true);
-    return { ...probe, ...wallpaperEngineRuntime.getStatus(), pending: wallpaperEngineRuntime.pending != null };
+    const probe = await getWallpaperEngineRuntime().probe(payload && payload.force === true);
+    return { ...probe, ...getWallpaperEngineRuntime().getStatus(), pending: getWallpaperEngineRuntime().pending != null };
   } catch (error) {
     return { ok: false, available: false, error: error.message || 'WALLPAPER_ENGINE_RUNTIME_PROBE_FAILED' };
   }
@@ -4288,7 +4325,7 @@ ipcMain.handle('xmusic-wallpaper-engine-start-scene', async (event, payload = {}
   try {
     if (!isTrustedWallpaperEngineIpc(event)) return { ok: false, error: 'WALLPAPER_ENGINE_UNTRUSTED_CALLER' };
     operation = ++wallpaperEngineCaptureOperation;
-    const desktopMode = fullDesktopModeRuntime.getStatus('wallpaper-engine-start-scene');
+    const desktopMode = getFullDesktopModeRuntime().getStatus('wallpaper-engine-start-scene');
     if (wallpaperEngineHostVisibilitySuspended
       || (desktopMode.enabled === true
         && (desktopMode.interactive !== true || desktopMode.phase !== 'interactive'))) {
@@ -4298,7 +4335,7 @@ ipcMain.handle('xmusic-wallpaper-engine-start-scene', async (event, payload = {}
     const display = physicalBounds.display;
     const targetFps = wallpaperEngineTargetFps(display, payload.fps);
     const hostCornerRadius = wallpaperEngineHostCornerRadius(mainWindow);
-    const result = await wallpaperEngineRuntime.start(String(payload.id || ''), {
+    const result = await getWallpaperEngineRuntime().start(String(payload.id || ''), {
       // The native scene follows the authoritative BrowserWindow content rect;
       // renderer innerWidth/innerHeight can be stale during a DPI transition.
       width: Math.max(640, Math.min(7680, physicalBounds.width)),
@@ -4309,12 +4346,12 @@ ipcMain.handle('xmusic-wallpaper-engine-start-scene', async (event, payload = {}
     });
     startedSessionId = String(result && result.sessionId || '');
     if (operation !== wallpaperEngineCaptureOperation) {
-      await wallpaperEngineRuntime.stop(startedSessionId).catch(() => {});
+      await getWallpaperEngineRuntime().stop(startedSessionId).catch(() => {});
       return { ok: false, error: 'WALLPAPER_ENGINE_START_SUPERSEDED', sessionId: startedSessionId };
     }
     let embedded;
     try {
-      embedded = await wallpaperEngineRuntime.embedActiveWindow(startedSessionId, {
+      embedded = await getWallpaperEngineRuntime().embedActiveWindow(startedSessionId, {
         hostWindowId: nativeWindowHandleDecimal(mainWindow),
         hostExecutable: process.execPath,
         cornerRadius: hostCornerRadius,
@@ -4322,7 +4359,7 @@ ipcMain.handle('xmusic-wallpaper-engine-start-scene', async (event, payload = {}
       });
     } catch (embeddingError) {
       clearWallpaperEngineCaptureGrant(startedSessionId);
-      await wallpaperEngineRuntime.stop(startedSessionId).catch(() => {});
+      await getWallpaperEngineRuntime().stop(startedSessionId).catch(() => {});
       return {
         ok: false,
         error: embeddingError && (embeddingError.code || embeddingError.message) || 'WALLPAPER_ENGINE_WINDOW_ISOLATION_FAILED',
@@ -4331,7 +4368,7 @@ ipcMain.handle('xmusic-wallpaper-engine-start-scene', async (event, payload = {}
       };
     }
     if (operation !== wallpaperEngineCaptureOperation) {
-      await wallpaperEngineRuntime.stop(startedSessionId).catch(() => {});
+      await getWallpaperEngineRuntime().stop(startedSessionId).catch(() => {});
       return { ok: false, error: 'WALLPAPER_ENGINE_START_SUPERSEDED', sessionId: startedSessionId };
     }
     // Adaptive pixel calibration can relaunch the WE pop-out and replace its
@@ -4339,21 +4376,21 @@ ipcMain.handle('xmusic-wallpaper-engine-start-scene', async (event, payload = {}
     // so the renderer never captures the stale pre-calibration window.
     const grant = createWallpaperEngineCaptureGrant({ ...result, ...embedded }, operation);
     if (!grant) {
-      await wallpaperEngineRuntime.stop(startedSessionId).catch(() => {});
+      await getWallpaperEngineRuntime().stop(startedSessionId).catch(() => {});
       return { ok: false, error: 'WALLPAPER_ENGINE_CAPTURE_UNAVAILABLE', sessionId: startedSessionId };
     }
-    const embeddedDesktop = fullDesktopModeRuntime.getStatus('wallpaper-engine-embed-finished');
+    const embeddedDesktop = getFullDesktopModeRuntime().getStatus('wallpaper-engine-embed-finished');
     if (mainWindow && !mainWindow.isDestroyed() && embeddedDesktop.enabled !== true) {
       try { mainWindow.moveTop(); } catch (_) { }
       try { mainWindow.focus(); } catch (_) { }
     } else if (embeddedDesktop.enabled === true && embeddedDesktop.interactive === true) {
-      fullDesktopModeRuntime.ensureIconLayerOrder().catch((error) => {
+      getFullDesktopModeRuntime().ensureIconLayerOrder().catch((error) => {
         console.warn('[FullDesktopMode] WE coexistence z-order refresh failed:', error && error.message || error);
       });
     }
     if (operation !== wallpaperEngineCaptureOperation) {
       clearWallpaperEngineCaptureGrant(grant.sessionId);
-      await wallpaperEngineRuntime.stop(grant.sessionId).catch(() => {});
+      await getWallpaperEngineRuntime().stop(grant.sessionId).catch(() => {});
       return { ok: false, error: 'WALLPAPER_ENGINE_START_SUPERSEDED', sessionId: grant.sessionId };
     }
     // Native Scene mode is composed by DWM, not captured as a Chromium video.
@@ -4364,7 +4401,7 @@ ipcMain.handle('xmusic-wallpaper-engine-start-scene', async (event, payload = {}
   } catch (error) {
     if (startedSessionId) {
       clearWallpaperEngineCaptureGrant(startedSessionId);
-      await wallpaperEngineRuntime.stop(startedSessionId).catch(() => {});
+      await getWallpaperEngineRuntime().stop(startedSessionId).catch(() => {});
     } else if (wallpaperEngineCaptureGrant && wallpaperEngineCaptureGrant.operation === operation) {
       clearWallpaperEngineCaptureGrant();
     }
@@ -4378,12 +4415,12 @@ ipcMain.handle('xmusic-wallpaper-engine-capture-result', async (event, payload =
   if (!/^[a-f0-9]{24}$/i.test(sessionId)) return { ok: false, error: 'WALLPAPER_ENGINE_SESSION_INVALID' };
   const matched = clearWallpaperEngineCaptureGrant(sessionId);
   let confirmed = false;
-  if (matched && payload && payload.ok === true && typeof wallpaperEngineRuntime.confirmCaptureReady === 'function') {
-    confirmed = await wallpaperEngineRuntime.confirmCaptureReady(sessionId).catch(() => false);
+  if (matched && payload && payload.ok === true && typeof getWallpaperEngineRuntime().confirmCaptureReady === 'function') {
+    confirmed = await getWallpaperEngineRuntime().confirmCaptureReady(sessionId).catch(() => false);
   }
   if (matched && !confirmed) {
     wallpaperEngineHostBoundsFollowupReason = '';
-    await wallpaperEngineRuntime.stop(sessionId).catch(() => {});
+    await getWallpaperEngineRuntime().stop(sessionId).catch(() => {});
   }
   if (matched && confirmed && wallpaperEngineHostVisibilityResumePending) {
     finishWallpaperEngineVisibleHostResume(mainWindow);
@@ -4418,13 +4455,13 @@ ipcMain.handle('xmusic-wallpaper-engine-prepare-glass-capture', async (event, pa
   const captureOperation = wallpaperEngineCaptureOperation;
   const glassOperation = ++wallpaperEngineGlassCaptureOperation;
   try {
-    const status = wallpaperEngineRuntime.getStatus();
+    const status = getWallpaperEngineRuntime().getStatus();
     if (!status || status.active !== true || status.sessionId !== sessionId
       || status.captureMode !== 'dwm-thumbnail'
       || status.dwmGlassSurfaceReady !== true || status.dwmGlassSurfaceActive !== true) {
       return { ok: false, error: 'WALLPAPER_ENGINE_DWM_GLASS_SURFACE_UNAVAILABLE' };
     }
-    const source = await wallpaperEngineRuntime.getDwmGlassCaptureSource(sessionId, {
+    const source = await getWallpaperEngineRuntime().getDwmGlassCaptureSource(sessionId, {
       timeoutMs: 1800,
       pollIntervalMs: 60,
     });
@@ -4442,7 +4479,7 @@ ipcMain.handle('xmusic-wallpaper-engine-prepare-glass-capture', async (event, pa
     });
     if (!grant) return { ok: false, error: 'WALLPAPER_GLASS_CAPTURE_SOURCE_INVALID' };
     const prepared = await prepareWallpaperEngineRendererGlassCapture(sessionId, payload && payload.fps, source.id);
-    const current = wallpaperEngineRuntime.getStatus();
+    const current = getWallpaperEngineRuntime().getStatus();
     if (captureOperation !== wallpaperEngineCaptureOperation
       || glassOperation !== wallpaperEngineGlassCaptureOperation
       || !current || current.active !== true || current.sessionId !== sessionId) {
@@ -4473,7 +4510,7 @@ ipcMain.handle('xmusic-wallpaper-engine-activate-dwm-surface', async (event, pay
   const sessionId = String(payload && payload.sessionId || '');
   if (!/^[a-f0-9]{24}$/i.test(sessionId)) return { ok: false, error: 'WALLPAPER_ENGINE_SESSION_INVALID' };
   try {
-    const result = await wallpaperEngineRuntime.activateDwmSurface(sessionId);
+    const result = await getWallpaperEngineRuntime().activateDwmSurface(sessionId);
     return {
       ok: !!(result && result.dwmSurfaceActive === true),
       active: !!(result && result.dwmSurfaceActive === true),
@@ -4486,7 +4523,7 @@ ipcMain.handle('xmusic-wallpaper-engine-activate-dwm-surface', async (event, pay
 });
 
 ipcMain.on('xmusic-wallpaper-engine-glass-surface', (event, payload = {}) => {
-  if (!isTrustedWallpaperEngineIpc(event) || typeof wallpaperEngineRuntime.updateGlassSurface !== 'function') return;
+  if (!isTrustedWallpaperEngineIpc(event) || typeof getWallpaperEngineRuntime().updateGlassSurface !== 'function') return;
   const sessionId = String(payload && payload.sessionId || '');
   if (!/^[a-f0-9]{24}$/i.test(sessionId)) return;
   if (payload.active === true && (!mainWindow
@@ -4494,11 +4531,11 @@ ipcMain.on('xmusic-wallpaper-engine-glass-surface', (event, payload = {}) => {
     || !mainWindow.isVisible()
     || mainWindow.isMinimized()
     || wallpaperEngineHostVisibilitySuspended)) return;
-  try { wallpaperEngineRuntime.updateGlassSurface(sessionId, payload); } catch (_) { }
+  try { getWallpaperEngineRuntime().updateGlassSurface(sessionId, payload); } catch (_) { }
 });
 
 ipcMain.on('xmusic-wallpaper-engine-visual-settings', (event, payload = {}) => {
-  if (!isTrustedWallpaperEngineIpc(event) || typeof wallpaperEngineRuntime.updateDwmVisualSettings !== 'function') return;
+  if (!isTrustedWallpaperEngineIpc(event) || typeof getWallpaperEngineRuntime().updateDwmVisualSettings !== 'function') return;
   const sessionId = String(payload && payload.sessionId || '');
   if (!/^[a-f0-9]{24}$/i.test(sessionId)) return;
   const opacity = Number(payload.opacity);
@@ -4506,7 +4543,7 @@ ipcMain.on('xmusic-wallpaper-engine-visual-settings', (event, payload = {}) => {
   const positionY = Number(payload.positionY);
   const scale = Number(payload.scale);
   if (![opacity, positionX, positionY, scale].every(Number.isFinite)) return;
-  wallpaperEngineRuntime.updateDwmVisualSettings(sessionId, { opacity, positionX, positionY, scale });
+  getWallpaperEngineRuntime().updateDwmVisualSettings(sessionId, { opacity, positionX, positionY, scale });
 });
 
 ipcMain.on('xmusic-wallpaper-engine-pointer-activity', (event, payload = {}) => {
@@ -4525,14 +4562,14 @@ ipcMain.on('xmusic-wallpaper-engine-pointer-activity', (event, payload = {}) => 
   if (typeof rawXUnit !== 'number' || typeof rawYUnit !== 'number'
     || !Number.isFinite(xUnit) || !Number.isFinite(yUnit)
     || xUnit < 0 || xUnit > 65535 || yUnit < 0 || yUnit > 65535) return;
-  const status = wallpaperEngineRuntime.getStatus();
+  const status = getWallpaperEngineRuntime().getStatus();
   if (!status
     || status.active !== true
     || status.sourceWindowParked !== true
     || String(status.sessionId || '') !== sessionId
-    || typeof wallpaperEngineRuntime.noteHostPointerActivity !== 'function') return;
+    || typeof getWallpaperEngineRuntime().noteHostPointerActivity !== 'function') return;
   try {
-    wallpaperEngineRuntime.noteHostPointerActivity({ sessionId, xUnit, yUnit });
+    getWallpaperEngineRuntime().noteHostPointerActivity({ sessionId, xUnit, yUnit });
   } catch (_) { }
 });
 
@@ -4549,8 +4586,8 @@ ipcMain.handle('xmusic-wallpaper-engine-stop-scene', async (event, payload = {})
       cancelWallpaperEngineHostBoundsRestart();
       clearWallpaperEngineCaptureGrant();
     }
-    const result = await wallpaperEngineRuntime.stop(stopAll ? '' : sessionId);
-    const current = wallpaperEngineRuntime.getStatus();
+    const result = await getWallpaperEngineRuntime().stop(stopAll ? '' : sessionId);
+    const current = getWallpaperEngineRuntime().getStatus();
     if (!stopAll && (!current.active || (wallpaperEngineCaptureGrant && wallpaperEngineCaptureGrant.sessionId === sessionId))) {
       clearWallpaperEngineCaptureGrant(sessionId);
     }
@@ -4616,6 +4653,7 @@ ipcMain.handle('xmusic-built-in-playlist-reorder-track', async (event, id, fromI
 ipcMain.handle('xmusic-local-library-lyric', async (event, localFileId) => {
   if (!isTrustedMainWindowIpc(event)) return { ok: false, lyric: '', lyricSource: '', error: 'UNTRUSTED_SENDER' };
   try {
+    await localMusicLibrary.ensureIndexLoaded();
     return localMusicLibrary.lyricForTrack(localFileId);
   } catch (error) {
     return { ok: false, lyric: '', lyricSource: '', error: error.message || 'LOCAL_LYRIC_READ_FAILED' };
@@ -4730,7 +4768,7 @@ ipcMain.handle('desktop-window-get-close-behavior', () => {
 ipcMain.handle('desktop-window-set-close-behavior', (_event, behavior) => {
   closeBehavior = normalizeCloseBehavior(behavior);
   if (closeBehavior === 'tray') createOrUpdateTray();
-  else if (fullDesktopModeRuntime.getStatus('close-behavior-changed').enabled !== true) {
+  else if (getFullDesktopModeRuntime().getStatus('close-behavior-changed').enabled !== true) {
     releaseFullDesktopModeRecoveryTray();
   }
   return { ok: true, behavior: closeBehavior };
@@ -4982,7 +5020,7 @@ ipcMain.handle('xmusic-wallpaper-set-enabled', async (event, enabled, payload) =
     if (enabled) return await createWallpaperWindow(payload || {});
     return await closeWallpaperWindow('renderer-disabled');
   } catch (e) {
-    return { ok: false, enabled: false, error: e.message || 'WALLPAPER_FAILED', status: fullDesktopModeRuntime.getStatus('ipc-failed') };
+    return { ok: false, enabled: false, error: e.message || 'WALLPAPER_FAILED', status: getFullDesktopModeRuntime().getStatus('ipc-failed') };
   }
 });
 
@@ -4995,7 +5033,7 @@ ipcMain.handle('xmusic-gesture-camera-request-permission', async (event) => {
 ipcMain.handle('xmusic-wallpaper-update', async (event) => {
   if (!isTrustedMainWindowIpc(event)) return { ok: false, enabled: false, error: 'WALLPAPER_UNTRUSTED_SENDER' };
   const status = {
-    ...fullDesktopModeRuntime.getStatus('renderer-update'),
+    ...getFullDesktopModeRuntime().getStatus('renderer-update'),
     recoveryTrayAvailable: !!tray,
     escapeShortcutRegistered: fullDesktopEscapeRegistered === true,
   };
@@ -5007,7 +5045,7 @@ ipcMain.handle('xmusic-wallpaper-get-status', async (event) => {
   return {
     ok: true,
     status: {
-      ...fullDesktopModeRuntime.getStatus('renderer-query'),
+      ...getFullDesktopModeRuntime().getStatus('renderer-query'),
       recoveryTrayAvailable: !!tray,
       escapeShortcutRegistered: fullDesktopEscapeRegistered === true,
     },
@@ -5310,7 +5348,7 @@ function clearMainWindowFullscreenVisibilityGuard() {
 function shouldRestoreUnexpectedMainWindowVisibility(win) {
   if (!win || win.isDestroyed() || appQuitting || !startupCompleted) return false;
   if (win.__xmusicIntentionalHide === true || win.__xmusicExpectedVisible === false) return false;
-  if (fullDesktopModeHostVisibilityTransitionDepth > 0 || fullDesktopModeRuntime.getStatus('main-window-visibility-guard').enabled === true) return false;
+  if (fullDesktopModeHostVisibilityTransitionDepth > 0 || getFullDesktopModeRuntime().getStatus('main-window-visibility-guard').enabled === true) return false;
   if (win.isMinimized() || win.isVisible()) return false;
   return true;
 }
@@ -5319,13 +5357,13 @@ function shouldRestoreUnexpectedMainWindowMinimize(win) {
   if (!win || win.isDestroyed() || appQuitting || !startupCompleted) return false;
   if (win.__xmusicIntentionalHide === true || win.__xmusicExpectedVisible === false) return false;
   if (win.__xmusicIntentionalMinimize === true) return false;
-  if (fullDesktopModeHostVisibilityTransitionDepth > 0 || fullDesktopModeRuntime.getStatus('main-window-minimize-guard').enabled === true) return false;
+  if (fullDesktopModeHostVisibilityTransitionDepth > 0 || getFullDesktopModeRuntime().getStatus('main-window-minimize-guard').enabled === true) return false;
   return win.isMinimized();
 }
 
 function shouldRestoreUnexpectedFullscreenVisibility(win) {
   if (!win || win.isDestroyed() || appQuitting || win.__xmusicIntentionalHide === true) return false;
-  if (fullDesktopModeHostVisibilityTransitionDepth > 0 || fullDesktopModeRuntime.getStatus('fullscreen-visibility-guard').enabled === true) return false;
+  if (fullDesktopModeHostVisibilityTransitionDepth > 0 || getFullDesktopModeRuntime().getStatus('fullscreen-visibility-guard').enabled === true) return false;
   if (!win.isFullScreen() || win.isMinimized() || win.isVisible()) return false;
   return true;
 }
@@ -5685,7 +5723,7 @@ async function createWindowOnce() {
       return;
     }
     if (input.type === 'keyDown' && (input.key === 'Escape' || input.code === 'Escape')
-      && fullDesktopModeRuntime.getStatus('escape-key-input').enabled === true) {
+      && getFullDesktopModeRuntime().getStatus('escape-key-input').enabled === true) {
       event.preventDefault();
       requestFullDesktopEscapeExit('escape-key');
       return;
@@ -5756,7 +5794,7 @@ async function createWindowOnce() {
     scheduleWallpaperEngineHostBoundsRestart(win, 'resize');
   });
   win.on('close', (event) => {
-    const desktopMode = fullDesktopModeRuntime.getStatus('main-window-close');
+    const desktopMode = getFullDesktopModeRuntime().getStatus('main-window-close');
     if (desktopMode.enabled === true) {
       event.preventDefault();
       if (win.__xmusicDesktopModeCloseArmed) return;
@@ -5931,6 +5969,10 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    // 本地歌单索引异步加载：不阻塞窗口创建；列表/歌词/导入等入口会 await ensureIndexLoaded()。
+    localMusicLibrary.loadIndexAsync().catch((error) => {
+      console.warn('[LocalMusic] library index load failed:', error && error.message || error);
+    });
     try {
       await localMusicLibrary.installProtocol(protocol);
     } catch (error) {
@@ -5944,7 +5986,7 @@ if (!gotSingleInstanceLock) {
     const handleDisplayLayoutChanged = (_event, _display, changedMetrics) => {
       positionDesktopLyricsWindow();
       positionWallpaperWindow(Array.isArray(changedMetrics) ? 'display-metrics-changed' : 'display-layout-changed');
-      if (fullDesktopModeRuntime.getStatus('display-layout-clamp').enabled !== true) {
+      if (getFullDesktopModeRuntime().getStatus('display-layout-clamp').enabled !== true) {
         ensureMainWindowInsideDisplay(mainWindow);
       }
       scheduleWindowStateSend(mainWindow);
@@ -6014,7 +6056,7 @@ if (!gotSingleInstanceLock) {
       let result = null;
       try {
         result = await Promise.race([
-          fullDesktopModeRuntime.dispose('app-before-quit'),
+          getFullDesktopModeRuntime().dispose('app-before-quit'),
           timeoutResult,
         ]);
       } catch (error) {
@@ -6034,7 +6076,7 @@ if (!gotSingleInstanceLock) {
       // its exact WE source/DWM companion is disposed. Running these in
       // parallel can race the native detach acknowledgement.
       await disposeFullDesktopModeWithGuard();
-      await wallpaperEngineRuntime.dispose().then((result) => {
+      await getWallpaperEngineRuntime().dispose().then((result) => {
         if (result && result.ok === false) {
           console.warn('[Wallpaper Engine] dispose incomplete:', result.reason || 'WALLPAPER_ENGINE_WINDOW_CLOSE_FAILED');
         }

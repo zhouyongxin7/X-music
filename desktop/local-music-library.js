@@ -303,47 +303,77 @@ class LocalMusicLibrary {
     this.mediaToken = crypto.randomBytes(24).toString('hex');
     this.protocolInstalled = false;
     this.mutation = Promise.resolve();
-    this.loadIndex();
+    // 索引不再在构造时同步读盘解析（大库会阻塞主线程）；由 app.whenReady 后 loadIndexAsync()
+    // 异步加载，读索引的操作会先 await ensureIndexLoaded()。
+    this.indexLoaded = false;
+    this.indexLoadPromise = null;
+  }
+
+  applyIndexPayload(parsed) {
+    if (!parsed || parsed.version !== LOCAL_LIBRARY_VERSION || !Array.isArray(parsed.records)) return false;
+    if (/^[a-f0-9]{48}$/i.test(String(parsed.mediaToken || ''))) this.mediaToken = String(parsed.mediaToken).toLowerCase();
+    const nextRecords = new Map();
+    const nextOrder = [];
+    for (const source of parsed.records.slice(0, MAX_IMPORT_FILES)) {
+      const audioPath = supportedAudioPath(source && source.audioPath);
+      const id = cleanText(source && source.id, '', 64).toLowerCase();
+      if (!audioPath || !/^[a-f0-9]{24}$/.test(id) || id !== localFileId(audioPath) || nextRecords.has(id)) continue;
+      let coverPath = normalizedAbsoluteFilePath(source.coverPath);
+      if (!coverPath || !isPathInside(this.coverDirectory, coverPath)) coverPath = '';
+      const record = {
+        id,
+        audioPath,
+        relativePath: cleanText(source.relativePath, path.basename(audioPath), 2000),
+        name: cleanText(source.name, path.basename(audioPath, path.extname(audioPath)), 1000),
+        artist: cleanText(source.artist, '本地文件', 1000),
+        album: cleanText(source.album, '', 1000),
+        duration: Math.max(0, Number(source.duration) || 0),
+        size: Math.max(0, Number(source.size) || 0),
+        mtimeMs: Math.max(0, Number(source.mtimeMs) || 0),
+        revision: cleanText(source.revision, '', 100),
+        coverPath,
+        coverMime: cleanText(source.coverMime, '', 100),
+        lyric: cleanText(source.lyric, '', MAX_LYRIC_BYTES),
+        lyricSource: source.lyricSource === 'sidecar' ? 'sidecar' : (source.lyricSource === 'embedded' ? 'embedded' : ''),
+        importedAt: Math.max(0, Number(source.importedAt) || 0),
+      };
+      nextRecords.set(id, record);
+      nextOrder.push(id);
+    }
+    this.records = nextRecords;
+    this.order = nextOrder;
+    return true;
   }
 
   loadIndex() {
     try {
-      const stat = fs.statSync(this.indexPath);
+    const stat = fs.statSync(this.indexPath);
       if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_LIBRARY_INDEX_BYTES) return;
       const parsed = JSON.parse(fs.readFileSync(this.indexPath, 'utf8'));
-      if (!parsed || parsed.version !== LOCAL_LIBRARY_VERSION || !Array.isArray(parsed.records)) return;
-      if (/^[a-f0-9]{48}$/i.test(String(parsed.mediaToken || ''))) this.mediaToken = String(parsed.mediaToken).toLowerCase();
-      const nextRecords = new Map();
-      const nextOrder = [];
-      for (const source of parsed.records.slice(0, MAX_IMPORT_FILES)) {
-        const audioPath = supportedAudioPath(source && source.audioPath);
-        const id = cleanText(source && source.id, '', 64).toLowerCase();
-        if (!audioPath || !/^[a-f0-9]{24}$/.test(id) || id !== localFileId(audioPath) || nextRecords.has(id)) continue;
-        let coverPath = normalizedAbsoluteFilePath(source.coverPath);
-        if (!coverPath || !isPathInside(this.coverDirectory, coverPath)) coverPath = '';
-        const record = {
-          id,
-          audioPath,
-          relativePath: cleanText(source.relativePath, path.basename(audioPath), 2000),
-          name: cleanText(source.name, path.basename(audioPath, path.extname(audioPath)), 1000),
-          artist: cleanText(source.artist, '本地文件', 1000),
-          album: cleanText(source.album, '', 1000),
-          duration: Math.max(0, Number(source.duration) || 0),
-          size: Math.max(0, Number(source.size) || 0),
-          mtimeMs: Math.max(0, Number(source.mtimeMs) || 0),
-          revision: cleanText(source.revision, '', 100),
-          coverPath,
-          coverMime: cleanText(source.coverMime, '', 100),
-          lyric: cleanText(source.lyric, '', MAX_LYRIC_BYTES),
-          lyricSource: source.lyricSource === 'sidecar' ? 'sidecar' : (source.lyricSource === 'embedded' ? 'embedded' : ''),
-          importedAt: Math.max(0, Number(source.importedAt) || 0),
-        };
-        nextRecords.set(id, record);
-        nextOrder.push(id);
-      }
-      this.records = nextRecords;
-      this.order = nextOrder;
+      this.applyIndexPayload(parsed);
     } catch (_) {}
+    this.indexLoaded = true;
+  }
+
+  // 异步加载本地歌单索引：构造时不再同步读盘解析，窗口显示后再由 app.whenReady 触发；
+  // 任何读索引的操作（列表/歌词/导入/删除/媒体响应）都会先等它完成，避免读到空歌单。
+  loadIndexAsync() {
+    if (this.indexLoadPromise) return this.indexLoadPromise;
+    this.indexLoadPromise = (async () => {
+      try {
+        const stat = await fs.promises.stat(this.indexPath);
+        if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_LIBRARY_INDEX_BYTES) return;
+        const parsed = JSON.parse(await fs.promises.readFile(this.indexPath, 'utf8'));
+        this.applyIndexPayload(parsed);
+      } catch (_) {}
+      this.indexLoaded = true;
+    })();
+    return this.indexLoadPromise;
+  }
+
+  ensureIndexLoaded() {
+    if (this.indexLoaded) return Promise.resolve();
+    return this.loadIndexAsync();
   }
 
   serializeRecord(record) {
@@ -379,6 +409,7 @@ class LocalMusicLibrary {
   }
 
   async listTracks() {
+    await this.ensureIndexLoaded();
     const tracks = [];
     for (let index = 0; index < this.order.length; index += 1) {
       const record = this.records.get(this.order[index]);
@@ -535,6 +566,7 @@ class LocalMusicLibrary {
     const entries = normalizeImportEntries(input);
     const replace = options.replace === true;
     const operation = async () => {
+      await this.ensureIndexLoaded();
       if (!entries.length) return { ok: false, count: 0, tracks: [], failures: [], error: 'NO_SUPPORTED_LOCAL_AUDIO' };
       const sidecarDirectories = await buildLrcSidecarIndex(entries);
       const parsed = await mapWithConcurrency(entries, METADATA_CONCURRENCY, async (entry) => {
@@ -621,6 +653,7 @@ class LocalMusicLibrary {
       .map((id) => cleanText(id, '', 64).replace(/^local:/, '').toLowerCase())
       .filter((id) => /^[a-f0-9]{24}$/.test(id)));
     const operation = async () => {
+      await this.ensureIndexLoaded();
       if (!requested.size) return this.listTracksSync();
       const nextRecords = new Map(this.records);
       const removed = [];
@@ -660,6 +693,7 @@ class LocalMusicLibrary {
   }
 
   async mediaResponse(request) {
+    await this.ensureIndexLoaded();
     const method = String(request && request.method || 'GET').toUpperCase();
     if (method !== 'GET' && method !== 'HEAD') {
       return new Response('Method not allowed', {

@@ -154,6 +154,9 @@ const UPDATE_FALLBACK_NOTES = [
 ];
 const OPEN_METEO_FORECAST_URL = 'https://api.open-meteo.com/v1/forecast';
 const OPEN_METEO_GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search';
+// 注意：ip-api.com 免费档仅支持 HTTP，HTTPS 会返回 403（"SSL unavailable for this endpoint"，2026-12-10 实测）。
+// 该接口只做本机 IP 的归属地查询（不发任何账号信息），上游失败时有默认位置兜底，故保持 HTTP。
+// 城市名查询走 Open-Meteo Geocoding（HTTPS），IP 定位不在其覆盖范围内。
 const WEATHER_IP_LOCATION_URL = 'http://ip-api.com/json/';
 const WEATHER_DEFAULT_LOCATION = {
   name: '上海',
@@ -396,17 +399,36 @@ function clearAllRuntimeLoginCredentials(reason) {
 }
 
 // ---------- 工具 ----------
-function serveStatic(res, filePath) {
+// 静态资源缓存：本机回环服务，缓存是启动/恢复加速的主收益。
+// - ETag 由文件大小 + 修改时间生成；命中 If-None-Match 直接 304，不读文件。
+// - .html 用 no-cache（每次都用 ETag 再验证，应用更新后绝不读旧结构）。
+// - 其余静态资源（js/css/图片）max-age=3600 + ETag：渲染恢复与同日重启直接命中缓存，
+//   应用更新后 ETag 变化，至多 1 小时内拿到新文件。
+function staticCacheControl(ext) {
+  if (ext === '.html') return 'no-cache';
+  return 'public, max-age=3600';
+}
+
+function serveStatic(req, res, filePath) {
   const ext = path.extname(filePath);
-  fs.readFile(filePath, (err, data) => {
-    if (err) { res.writeHead(404); res.end('Not Found'); return; }
-    res.writeHead(200, {
-      'Content-Type': MIME[ext] || 'text/plain',
-      'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-      'Pragma': 'no-cache',
-      'Expires': '0',
+  fs.stat(filePath, (statErr, stat) => {
+    if (statErr || !stat || !stat.isFile()) { res.writeHead(404); res.end('Not Found'); return; }
+    const etag = '"' + stat.size.toString(36) + '-' + Math.max(0, Math.round(stat.mtimeMs)).toString(36) + '"';
+    if (req && req.headers && req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { 'ETag': etag, 'Cache-Control': staticCacheControl(ext) });
+      res.end();
+      return;
+    }
+    fs.readFile(filePath, (err, data) => {
+      if (err) { res.writeHead(404); res.end('Not Found'); return; }
+      res.writeHead(200, {
+        'Content-Type': MIME[ext] || 'text/plain',
+        'ETag': etag,
+        'Last-Modified': stat.mtime.toUTCString(),
+        'Cache-Control': staticCacheControl(ext),
+      });
+      res.end(data);
     });
-    res.end(data);
   });
 }
 function sendJSON(res, data, status) {
@@ -6618,7 +6640,7 @@ const server = http.createServer(async (req, res) => {
         res.end('Invalid cover url');
         return;
       }
-      const resp = await fetch(coverUrl, { headers: { 'User-Agent': UA, 'Referer': 'https://music.163.com/' } });
+      const resp = await fetchWithTimeout(coverUrl, { headers: { 'User-Agent': UA, 'Referer': 'https://music.163.com/' } }, 9000);
       const ct  = resp.headers.get('content-type') || 'image/jpeg';
       const cl  = resp.headers.get('content-length');
       const hdr = {
@@ -6696,13 +6718,18 @@ const server = http.createServer(async (req, res) => {
 
   // ---------- 静态资源 ----------
   if (pn === '/favicon.ico') {
-    serveStatic(res, path.join(__dirname, 'build', 'icon.ico'));
+    serveStatic(req, res, path.join(__dirname, 'build', 'icon.ico'));
     return;
   }
 
   let filePath = pn === '/' ? '/index.html' : pn;
-  filePath = path.join(__dirname, 'public', filePath);
-  serveStatic(res, filePath);
+  const publicDir = path.join(__dirname, 'public');
+  filePath = path.join(publicDir, filePath);
+  // 纵深防御：即便上层 URL 规范化被绕过，也绝不走出 public/ 目录。
+  if (filePath !== publicDir && !filePath.startsWith(publicDir + path.sep)) {
+    res.writeHead(404); res.end('Not Found'); return;
+  }
+  serveStatic(req, res, filePath);
 });
 
 server.listen(PORT, HOST, () => {

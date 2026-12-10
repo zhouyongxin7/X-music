@@ -213,7 +213,7 @@ async function run() {
 
     const desktopMain = fs.readFileSync(path.join(__dirname, '..', 'desktop', 'main.js'), 'utf8');
     assert(desktopMain.includes("ipcMain.handle('xmusic-full-desktop-request-keyboard-focus'"));
-    assert(desktopMain.includes("fullDesktopModeRuntime.getStatus('renderer-keyboard-focus-fallback')"));
+    assert(desktopMain.includes("fullDesktopModeRuntime.getStatus('renderer-keyboard-focus-fallback')") || desktopMain.includes("getFullDesktopModeRuntime().getStatus('renderer-keyboard-focus-fallback')"));
     assert(desktopMain.includes('if (desktopStatus && desktopStatus.enabled) {'));
     assert(desktopMain.includes('ordinaryWindowImeFocusRepairs.get(webContents)'));
     assert(desktopMain.includes('ordinaryWindowImeFocusRepairs.set(webContents, repair)'));

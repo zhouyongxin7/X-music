@@ -116,10 +116,13 @@ test('FLAC tags, embedded cover and same-name LRC survive a full library reload'
   assert.equal(Object.hasOwn(imported.tracks[0], 'lyric'), false);
   assert.match(library.lyricForTrack(imported.tracks[0].localFileId).lyric, /\[00:02\.500\]第二句/);
 
-  const restored = new LocalMusicLibrary({
+  const restoredLibrary = new LocalMusicLibrary({
     userDataPath: path.join(root, 'profile'),
     parseMetadata: async () => { throw new Error('reload must use the persisted manifest'); },
-  }).listTracksSync();
+  });
+  // 索引改为异步加载：构造后需先等索引就绪再读（与主进程 after app.whenReady 的用法一致）。
+  await restoredLibrary.ensureIndexLoaded();
+  const restored = restoredLibrary.listTracksSync();
   assert.equal(restored.ok, true);
   assert.equal(restored.count, 1);
   assert.deepEqual(restored.tracks[0], imported.tracks[0]);
