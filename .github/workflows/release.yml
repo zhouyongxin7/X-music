@@ -31,16 +31,25 @@ jobs:
           $exe = Get-ChildItem dist/XMusic-*-Setup.exe | Select-Object -First 1
           if (-not $exe) { throw "Installer not found in dist/" }
           @"
-          X music v2.2.0（正式版）
+          X music V26.12.10（正式版）
 
-          新增：
-          - Windows NSIS 安装包，安装后桌面与开始菜单均有快捷方式
-          - 黑金 X + 音符新图标
-          - 启动优化：静态资源缓存、主进程懒加载、本地歌单索引异步加载
-          - 首屏优化：大脚本后移、字体 display=swap
-          - 封面代理 9 秒超时、静态路由校验、内存接口发送方校验
-          - 清理死代码：删除重复的 app-memory.js 与未使用的 gsap 依赖
+          版本说明：从本版起，版本号改为日期版，V26.12.10 即 2026 年 12 月 10 日发布的版本。
+
+          全部功能：
+          - 播放与音源：网易云 / QQ / 酷狗 / 汽水四大音源 + 播客搜索；播放队列、迷你队列、音质切换、淡入淡出；音源不可用自动兜底；天气电台；DJ 与播客专属视觉；Cuefield AutoMix 自动过渡（默认关闭）
+          - 首页：每日推荐、平台推荐、继续听、听歌画像、我的歌单、天气电台、私人电台
+          - 歌词舞台与视觉：歌词位置 / 大小 / 颜色 / 发光 / 翻译、自定义歌词；视觉预设 emily、安魂、星河、唱片、星球、滚筒、虚空；粒子视觉与电影镜头；自定义封面与背景上传裁剪；用户存档；桌面歌词（锁定鼠标穿透，中键解锁）
+          - 3D 歌单架：右键唤起，关闭 / 侧栏 / 舞台三种模式，动态 / 静态镜头，自动隐藏 / 常驻显示，详情页选歌，播客显示与合并收藏开关
+          - 完整桌面模式：窗口贴合桌面层，桌面图标显隐、软件锁定，支持本地 MP4 与 Wallpaper Engine 视觉内容
+          - 本地音乐：导入本地音频文件或文件夹，自动识别歌词与封面
+          - 登录与账号：网易云 / QQ / 酷狗 / 汽水扫码或 Cookie 登录，账号状态同步，Cookie 导出
+          - 系统与设置：托盘图标、全局快捷键、关闭行为、内存管理、缓存管理、音频输出设备选择、摄像头手势、低配优化（画质档位与后台策略）
+          - 本版新增：README 全面重写，完整介绍全部功能与使用方法
+
+          安装说明：
+          - 下载 XMusic-26.12.10-Setup.exe，双击安装，安装后用桌面快捷方式启动。
+          - 安装包未签名，如被 Windows 拦截，右键安装包 → 属性 → 勾选解除锁定。
           "@ | Out-File -Encoding utf8 notes.md
-          gh release create v2.2.0 $exe.FullName --title "X music v2.2.0（正式版）" --notes-file notes.md
+          gh release create V26.12.10 $exe.FullName --title "X music V26.12.10（正式版）" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
