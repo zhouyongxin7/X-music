@@ -15,7 +15,11 @@ var splashAudioCtx = null;
 var splashSoundFallbackArmed = false;
 var splashTimer = null;
 var reduceSplashMotion = false;
+try {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) reduceSplashMotion = true;
+} catch (e) {}
 var splashReadyToEnter = false;
+var splashCanvasStarted = false;
 
 function splashClamp01(v) { return Math.max(0, Math.min(1, v)); }
 function splashSmoothstep(edge0, edge1, x) {
@@ -238,73 +242,82 @@ function drawXMusicSplashWebgl(elapsed) {
 (function initXMusicSplashCanvas() {
   splashCanvas = document.getElementById('splash-canvas');
   if (!splashCanvas) return;
+  window.addEventListener('resize', splashResizeCanvas);
+})();
+
+// WebGL 着色器编译 + 首帧绘制不在模块同步执行期做，改由 DOMContentLoaded 后
+// 的 startSplashCanvas() 触发，避免与首屏模块串联执行抢主线程。
+function startSplashCanvas() {
+  if (!splashCanvas || splashCanvasStarted) return;
+  splashCanvasStarted = true;
   if (!reduceSplashMotion && initXMusicSplashWebgl(splashCanvas)) {
     splashCtx = null;
   } else {
     splashCtx = splashCanvas.getContext('2d');
   }
-  function resize() {
-    splashPixelRatio = Math.min(1.6, Math.max(1, window.devicePixelRatio || 1));
-    splashW = window.innerWidth;
-    splashH = window.innerHeight;
-    splashCanvas.width = Math.max(1, Math.floor(splashW * splashPixelRatio));
-    splashCanvas.height = Math.max(1, Math.floor(splashH * splashPixelRatio));
-    if (splashCtx) splashCtx.setTransform(splashPixelRatio, 0, 0, splashPixelRatio, 0, 0);
-    if (splashGl) splashGl.viewport(0, 0, splashCanvas.width, splashCanvas.height);
-    splashDust = [];
-    splashStreaks = [];
-    splashShards = [];
-    var count = reduceSplashMotion ? 28 : 84;
-    for (var i = 0; i < count; i++) {
-      splashDust.push({
-        x: Math.random() * splashW,
-        y: Math.random() * splashH,
-        vx: (Math.random() - 0.5) * 0.18,
-        vy: (Math.random() - 0.5) * 0.11,
-        r: Math.random() * 1.35 + 0.28,
-        a: Math.random() * 0.105 + 0.025,
-        p: Math.random() * Math.PI * 2
-      });
-    }
-    var streakColors = [
-      'rgba(244,210,138,',
-      'rgba(122,215,194,',
-      'rgba(255,83,103,',
-      'rgba(157,184,207,'
-    ];
-    var streakCount = reduceSplashMotion ? 6 : 22;
-    for (var s = 0; s < streakCount; s++) {
-      splashStreaks.push({
-        x: Math.random() * splashW,
-        y: splashH * (0.20 + Math.random() * 0.62),
-        len: splashW * (0.12 + Math.random() * 0.24),
-        width: 0.75 + Math.random() * 2.1,
-        speed: splashW * (0.00028 + Math.random() * 0.00042),
-        angle: (-10 + Math.random() * 20) * Math.PI / 180,
-        phase: Math.random() * Math.PI * 2,
-        color: streakColors[s % streakColors.length],
-        delay: Math.random() * 1.1,
-        alpha: 0.18 + Math.random() * 0.36
-      });
-    }
-    var shardCount = reduceSplashMotion ? 10 : 34;
-    for (var h = 0; h < shardCount; h++) {
-      splashShards.push({
-        ox: (Math.random() - 0.5) * splashW * 0.92,
-        oy: (Math.random() - 0.5) * splashH * 0.22,
-        w: 18 + Math.random() * 86,
-        h: 1 + Math.random() * 5,
-        skew: (Math.random() - 0.5) * 20,
-        phase: Math.random() * Math.PI * 2,
-        color: streakColors[h % streakColors.length],
-        alpha: 0.10 + Math.random() * 0.24
-      });
-    }
-  }
-  resize();
-  window.addEventListener('resize', resize);
+  splashStartedAt = performance.now();
+  splashResizeCanvas();
   drawXMusicSplash();
-})();
+}
+
+function splashResizeCanvas() {
+  splashPixelRatio = Math.min(1.25, Math.max(1, window.devicePixelRatio || 1));
+  splashW = window.innerWidth;
+  splashH = window.innerHeight;
+  splashCanvas.width = Math.max(1, Math.floor(splashW * splashPixelRatio));
+  splashCanvas.height = Math.max(1, Math.floor(splashH * splashPixelRatio));
+  if (splashCtx) splashCtx.setTransform(splashPixelRatio, 0, 0, splashPixelRatio, 0, 0);
+  if (splashGl) splashGl.viewport(0, 0, splashCanvas.width, splashCanvas.height);
+  splashDust = [];
+  splashStreaks = [];
+  splashShards = [];
+  var count = reduceSplashMotion ? 28 : 84;
+  for (var i = 0; i < count; i++) {
+    splashDust.push({
+      x: Math.random() * splashW,
+      y: Math.random() * splashH,
+      vx: (Math.random() - 0.5) * 0.18,
+      vy: (Math.random() - 0.5) * 0.11,
+      r: Math.random() * 1.35 + 0.28,
+      a: Math.random() * 0.105 + 0.025,
+      p: Math.random() * Math.PI * 2
+    });
+  }
+  var streakColors = [
+    'rgba(244,210,138,',
+    'rgba(122,215,194,',
+    'rgba(255,83,103,',
+    'rgba(157,184,207,'
+  ];
+  var streakCount = reduceSplashMotion ? 6 : 22;
+  for (var s = 0; s < streakCount; s++) {
+    splashStreaks.push({
+      x: Math.random() * splashW,
+      y: splashH * (0.20 + Math.random() * 0.62),
+      len: splashW * (0.12 + Math.random() * 0.24),
+      width: 0.75 + Math.random() * 2.1,
+      speed: splashW * (0.00028 + Math.random() * 0.00042),
+      angle: (-10 + Math.random() * 20) * Math.PI / 180,
+      phase: Math.random() * Math.PI * 2,
+      color: streakColors[s % streakColors.length],
+      delay: Math.random() * 1.1,
+      alpha: 0.18 + Math.random() * 0.36
+    });
+  }
+  var shardCount = reduceSplashMotion ? 10 : 34;
+  for (var h = 0; h < shardCount; h++) {
+    splashShards.push({
+      ox: (Math.random() - 0.5) * splashW * 0.92,
+      oy: (Math.random() - 0.5) * splashH * 0.22,
+      w: 18 + Math.random() * 86,
+      h: 1 + Math.random() * 5,
+      skew: (Math.random() - 0.5) * 20,
+      phase: Math.random() * Math.PI * 2,
+      color: streakColors[h % streakColors.length],
+      alpha: 0.10 + Math.random() * 0.24
+    });
+  }
+}
 
 function drawXMusicSplash() {
   if (!splashAnimating || (!splashCtx && !splashGl)) return;
@@ -655,7 +668,7 @@ function markSplashReadyToEnter() {
   s.setAttribute('aria-label', '点击进入 X music');
 }
 
-document.addEventListener('DOMContentLoaded', function () {
+function initSplashInteraction() {
   var s = document.getElementById('splash');
   if (!s) return;
   markAppPerf('dom-content-loaded');
@@ -665,6 +678,23 @@ document.addEventListener('DOMContentLoaded', function () {
   }
   armSplashSoundFallback();
   prewarmHomeWallpaperPreview();
+  startSplashCanvas();
+  // 入场字标动画等主线程空闲 + 字体就绪后再启动（CSS 侧用 .splash-live 门控），
+  // 避免撞上首屏同步加载；900ms 超时兜底，rAF/字体阻塞时也不会一直停在暂停态。
+  (function activateSplashLive() {
+    var done = false;
+    function go() {
+      if (done) return;
+      done = true;
+      s.classList.add('splash-live');
+    }
+    setTimeout(go, 900);
+    function soon() {
+      requestAnimationFrame(function () { requestAnimationFrame(go); });
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(soon, soon);
+    else soon();
+  })();
   function requestSplashEnter() {
     playXMusicIntroSound();
     if (splashReadyToEnter) dismissSplash();
@@ -684,4 +714,6 @@ document.addEventListener('DOMContentLoaded', function () {
   }
   playXMusicIntroSound();
   splashTimer = setTimeout(markSplashReadyToEnter, 1500);
-});
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initSplashInteraction);
+else initSplashInteraction();

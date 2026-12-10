@@ -1346,7 +1346,6 @@ body.idle-guide-dragging #canvas-container {
   color: #f8f8f2;
   text-shadow: 0 20px 82px rgba(0, 0, 0, .68), -2px 0 18px rgba(255, 83, 103, .16), 2px 0 18px rgba(122, 215, 194, .12);
   isolation: isolate;
-  filter: drop-shadow(0 0 22px rgba(244, 210, 138, .075))
 }
 
 .splash-word-mine,
@@ -1356,7 +1355,7 @@ body.idle-guide-dragging #canvas-container {
   left: 50%;
   transform: translate(-50%, -50%);
   white-space: nowrap;
-  will-change: opacity, transform, letter-spacing
+  will-change: opacity, transform
 }
 
 .splash-word-mine {
@@ -1370,6 +1369,7 @@ body.idle-guide-dragging #canvas-container {
   letter-spacing: -.018em;
   background: linear-gradient(94deg, rgba(255, 255, 255, .06), #fff 26%, rgba(244, 210, 138, .98) 48%, rgba(122, 215, 194, .90) 68%, rgba(255, 255, 255, .82));
   background-size: 300% 100%;
+  background-position: 100% 0;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -1494,34 +1494,27 @@ body.idle-guide-dragging #canvas-container {
 @keyframes splash-mine-in {
   0% {
     opacity: 0;
-    clip-path: inset(48% 0 49% 0);
-    transform: translate(calc(-50% - 10px), -42%) skewX(-10deg) scaleX(1.08);
-    letter-spacing: .055em
+    transform: translate(calc(-50% - 10px), -42%) skewX(-10deg) scaleX(1.08)
   }
 
   14% {
     opacity: .92;
-    clip-path: inset(40% 0 42% 0);
-    transform: translate(calc(-50% - 4px), -50%) skewX(-4deg) scaleX(1.04);
-    letter-spacing: .014em
+    transform: translate(calc(-50% - 4px), -50%) skewX(-4deg) scaleX(1.04)
   }
 
   26% {
     opacity: 1;
-    clip-path: inset(0);
-    transform: translate(-50%, -50%) skewX(0) scaleX(1);
-    letter-spacing: -.040em
+    transform: translate(-50%, -50%) skewX(0) scaleX(1)
   }
 
   48% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1)
+    transform: translate(calc(-50% - clamp(33px, 5.4vw, 65px)), -50%) scale(1)
   }
 
   67% {
     opacity: 1;
-    transform: translate(calc(-50% - clamp(66px, 10.8vw, 130px)), -50%) scale(.998);
-    letter-spacing: -.055em
+    transform: translate(calc(-50% - clamp(66px, 10.8vw, 130px)), -50%) scale(.998)
   }
 
   100% {
@@ -1531,33 +1524,25 @@ body.idle-guide-dragging #canvas-container {
 }
 
 @keyframes splash-radio-in {
-
   0%,
-  32% {
+  26% {
     opacity: 0;
-    clip-path: inset(52% 0 44% 0);
-    transform: translate(calc(-50% + clamp(78px, 12vw, 142px)), -50%) skewX(9deg) scaleX(1.06);
-    background-position: 0 0
+    transform: translate(calc(-50% + clamp(78px, 12vw, 142px)), -50%) skewX(9deg) scaleX(1.06)
   }
 
   48% {
     opacity: .88;
-    clip-path: inset(34% 0 32% 0);
-    transform: translate(calc(-50% + clamp(72px, 11.5vw, 138px)), -50%) skewX(3deg) scaleX(1.02);
-    background-position: 52% 0
+    transform: translate(calc(-50% + clamp(72px, 11.5vw, 138px)), -50%) skewX(3deg) scaleX(1.02)
   }
 
-  66% {
+  67% {
     opacity: 1;
-    clip-path: inset(0);
-    transform: translate(calc(-50% + clamp(70px, 11.4vw, 136px)), -50%) scale(1);
-    background-position: 76% 0
+    transform: translate(calc(-50% + clamp(70px, 11.4vw, 136px)), -50%) scale(1)
   }
 
   100% {
     opacity: 1;
-    transform: translate(calc(-50% + clamp(70px, 11.4vw, 136px)), -50%) scale(1);
-    background-position: 100% 0
+    transform: translate(calc(-50% + clamp(70px, 11.4vw, 136px)), -50%) scale(1)
   }
 }
 
@@ -1606,8 +1591,7 @@ body.idle-guide-dragging #canvas-container {
 
   76% {
     opacity: 1;
-    transform: scaleX(1.14);
-    box-shadow: 0 0 28px rgba(244, 210, 138, .36), 0 0 60px rgba(122, 215, 194, .18)
+    transform: scaleX(1.14)
   }
 
   100% {
@@ -1621,26 +1605,22 @@ body.idle-guide-dragging #canvas-container {
   0%,
   42% {
     opacity: 0;
-    left: 18%;
-    transform: translate(-50%, -50%) scale(.24)
+    transform: translate(calc(-50% - min(460px, 54vw) * .32), -50%) scale(.24)
   }
 
   62% {
     opacity: .94;
-    left: 50%;
     transform: translate(-50%, -50%) scale(1)
   }
 
   76% {
     opacity: 1;
-    left: 50%;
     transform: translate(-50%, -50%) scale(1.45)
   }
 
   100% {
     opacity: .16;
-    left: 82%;
-    transform: translate(-50%, -50%) scale(.46)
+    transform: translate(calc(-50% + min(460px, 54vw) * .32), -50%) scale(.46)
   }
 }
 
@@ -1665,14 +1645,68 @@ body.idle-guide-dragging #canvas-container {
 
 @keyframes splash-enter-pulse {
   0% {
-    opacity: .46;
-    text-shadow: 0 0 14px rgba(244, 210, 138, .16), 0 0 26px rgba(122, 215, 194, .08)
+    opacity: .46
   }
 
   100% {
-    opacity: .78;
-    text-shadow: 0 0 22px rgba(244, 210, 138, .30), 0 0 42px rgba(122, 215, 194, .16)
+    opacity: .78
   }
+}
+
+/* 入场字标动画由 JS 在主线程空闲 + 字体就绪后加 .splash-live 才启动：
+   避免 5.2s 入场撞上首屏同步加载（three.js 解析、约 110 个模块串联执行）
+   导致掉帧；900ms 超时兜底，rAF/字体阻塞时也不会一直停在暂停态。 */
+#splash:not(.splash-live):not(.reduce-motion)::before,
+#splash:not(.splash-live):not(.reduce-motion) .splash-word-mine,
+#splash:not(.splash-live):not(.reduce-motion) .splash-word-radio,
+#splash:not(.splash-live):not(.reduce-motion) .splash-word-i::after,
+#splash:not(.splash-live):not(.reduce-motion) .splash-signal-line,
+#splash:not(.splash-live):not(.reduce-motion) .splash-signal-line::after,
+#splash:not(.splash-live):not(.reduce-motion) .splash-sub {
+  animation-play-state: paused
+}
+
+/* prefers-reduced-motion：跳过入场动画，直接显示终态。 */
+#splash.reduce-motion .splash-word-mine,
+#splash.reduce-motion .splash-word-radio,
+#splash.reduce-motion .splash-word-i::after,
+#splash.reduce-motion .splash-signal-line,
+#splash.reduce-motion .splash-signal-line::after,
+#splash.reduce-motion .splash-sub {
+  animation: none;
+  opacity: 1
+}
+
+#splash.reduce-motion::before {
+  animation: none
+}
+
+#splash.reduce-motion .splash-word-mine {
+  transform: translate(calc(-50% - clamp(66px, 10.8vw, 130px)), -50%) scale(.998)
+}
+
+#splash.reduce-motion .splash-word-radio {
+  transform: translate(calc(-50% + clamp(70px, 11.4vw, 136px)), -50%) scale(1)
+}
+
+#splash.reduce-motion .splash-word-i::after {
+  transform: translate(-50%, 0) scale(1)
+}
+
+#splash.reduce-motion .splash-signal-line {
+  transform: scaleX(.64)
+}
+
+#splash.reduce-motion .splash-signal-line::after {
+  transform: translate(calc(-50% + min(460px, 54vw) * .32), -50%) scale(.46)
+}
+
+#splash.reduce-motion .splash-sub {
+  transform: translateY(0)
+}
+
+#splash.reduce-motion .splash-enter {
+  animation: none
 }
 
 /* ---------- 主提示 ---------- */
