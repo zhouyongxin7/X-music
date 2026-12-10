@@ -1,0 +1,24 @@
+{
+  "latestVersion": "2.1.1",
+  "release": {
+    "name": "X music 2.1.1 test manifest",
+    "htmlUrl": "https://example.invalid/releases/releases/tag/v2.1.1",
+    "downloadPages": [
+      {
+        "label": "夸克盘",
+        "url": "https://example.invalid/disk-a"
+      },
+      {
+        "label": "百度云",
+        "url": "https://example.invalid/disk-b"
+      },
+      {
+        "label": "蓝奏云",
+        "url": "https://example.invalid/disk-c"
+      }
+    ],
+    "notes": [
+      "三线路外部更新测试"
+    ]
+  }
+}
