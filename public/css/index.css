@@ -18608,3 +18608,95 @@ body.desktop-shell.desktop-wallpaper-mode.diy-mode #bottom-bar.stage-mode {
     width: calc(100vw - var(--desktop-safe-left) - var(--desktop-safe-right) - 24px);
   }
 }
+
+/* ============================================================ */
+/*  V26.12.18 界面动效（保留原版配色，只用 transform/opacity）   */
+/* ============================================================ */
+@keyframes xm-fade-up {
+  from { opacity: 0; transform: translateY(8px) }
+  to { opacity: 1; transform: translateY(0) }
+}
+@keyframes xm-now-breath {
+  0%, 100% { opacity: .35; transform: scaleY(.72) }
+  50% { opacity: 1; transform: scaleY(1) }
+}
+@keyframes xm-cover-breath {
+  0%, 100% { transform: scale(1) }
+  50% { transform: scale(1.03) }
+}
+
+/* 视图切换：首页淡入上移（与原有 #empty-home 过渡同向，时长收至约 320ms） */
+#empty-home {
+  transition: opacity .32s cubic-bezier(.16, 1, .3, 1), transform .32s cubic-bezier(.16, 1, .3, 1)
+}
+#search-results.show {
+  animation: xm-fade-up .28s cubic-bezier(.16, 1, .3, 1) backwards
+}
+
+/* 列表项：hover 微位移 + 原版青色描边渐显；加载时逐项错落淡入（封顶 12 项） */
+.queue-item, .pl-card, .pl-detail-row, .search-result, .home-card, .home-tile {
+  transition: transform .25s cubic-bezier(.16, 1, .3, 1), opacity .25s ease, background-color .25s ease, border-color .25s ease
+}
+.queue-item:hover, .pl-detail-row:hover, .search-result:hover { transform: translateX(2px) }
+.pl-card:hover, .home-card:hover, .home-tile:hover {
+  transform: translateY(-2px);
+  border-color: rgba(var(--home-accent-rgb), .32)
+}
+.queue-item, .pl-card, .pl-detail-row, .search-result, .home-card, .home-tile {
+  animation: xm-fade-up .32s cubic-bezier(.16, 1, .3, 1) backwards
+}
+.queue-item:nth-child(2), .pl-card:nth-child(2), .pl-detail-row:nth-child(2), .search-result:nth-child(2), .home-card:nth-child(2), .home-tile:nth-child(2) { animation-delay: 25ms }
+.queue-item:nth-child(3), .pl-card:nth-child(3), .pl-detail-row:nth-child(3), .search-result:nth-child(3), .home-card:nth-child(3), .home-tile:nth-child(3) { animation-delay: 50ms }
+.queue-item:nth-child(4), .pl-card:nth-child(4), .pl-detail-row:nth-child(4), .search-result:nth-child(4), .home-card:nth-child(4), .home-tile:nth-child(4) { animation-delay: 75ms }
+.queue-item:nth-child(5), .pl-card:nth-child(5), .pl-detail-row:nth-child(5), .search-result:nth-child(5), .home-card:nth-child(5), .home-tile:nth-child(5) { animation-delay: 100ms }
+.queue-item:nth-child(6), .pl-card:nth-child(6), .pl-detail-row:nth-child(6), .search-result:nth-child(6), .home-card:nth-child(6), .home-tile:nth-child(6) { animation-delay: 125ms }
+.queue-item:nth-child(7), .pl-card:nth-child(7), .pl-detail-row:nth-child(7), .search-result:nth-child(7), .home-card:nth-child(7), .home-tile:nth-child(7) { animation-delay: 150ms }
+.queue-item:nth-child(8), .pl-card:nth-child(8), .pl-detail-row:nth-child(8), .search-result:nth-child(8), .home-card:nth-child(8), .home-tile:nth-child(8) { animation-delay: 175ms }
+.queue-item:nth-child(9), .pl-card:nth-child(9), .pl-detail-row:nth-child(9), .search-result:nth-child(9), .home-card:nth-child(9), .home-tile:nth-child(9) { animation-delay: 200ms }
+.queue-item:nth-child(10), .pl-card:nth-child(10), .pl-detail-row:nth-child(10), .search-result:nth-child(10), .home-card:nth-child(10), .home-tile:nth-child(10) { animation-delay: 225ms }
+.queue-item:nth-child(11), .pl-card:nth-child(11), .pl-detail-row:nth-child(11), .search-result:nth-child(11), .home-card:nth-child(11), .home-tile:nth-child(11) { animation-delay: 250ms }
+.queue-item:nth-child(n+12), .pl-card:nth-child(n+12), .pl-detail-row:nth-child(n+12), .search-result:nth-child(n+12), .home-card:nth-child(n+12), .home-tile:nth-child(n+12) { animation-delay: 275ms }
+
+/* 正在播放行：左侧原版青色指示条呼吸 */
+.queue-item.now { position: relative }
+.queue-item.now::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 18%; bottom: 18%;
+  width: 3px;
+  border-radius: 999px;
+  background: rgba(var(--home-accent-rgb), .9);
+  transform-origin: center;
+  animation: xm-now-breath 1.8s ease-in-out infinite;
+  pointer-events: none
+}
+
+/* 播放按钮按下缩放反馈；封面缓慢呼吸（方形封面不改形） */
+#play-btn { transition: transform .18s cubic-bezier(.16, 1, .3, 1), background-color .18s ease, border-color .18s ease }
+#play-btn:active { transform: scale(.94) }
+#play-btn svg { transition: transform .18s cubic-bezier(.16, 1, .3, 1) }
+#play-btn:active svg { transform: scale(.92) }
+#thumb-wrap.visible #thumb-cover { animation: xm-cover-breath 4.5s ease-in-out infinite }
+
+/* 舞台歌词当前行切换平滑（在原有 in/out 动画上补 opacity/transform 过渡） */
+.stage-lyric-line { transition: opacity .3s ease, transform .3s cubic-bezier(.16, 1, .3, 1) }
+
+/* 按钮/卡片 hover 微放大（原版白色/青色体系） */
+.ctrl-btn, .fx-mini-btn, .home-chip { transition: transform .2s cubic-bezier(.16, 1, .3, 1), opacity .2s ease, background-color .2s ease, border-color .2s ease }
+.ctrl-btn:hover, .fx-mini-btn:hover, .home-chip:hover { transform: translateY(-1px) scale(1.03) }
+.ctrl-btn:active, .fx-mini-btn:active, .home-chip:active { transform: scale(.96) }
+
+@media (prefers-reduced-motion: reduce) {
+  #empty-home, #search-results.show,
+  .queue-item, .pl-card, .pl-detail-row, .search-result, .home-card, .home-tile,
+  .queue-item.now::before, #thumb-wrap.visible #thumb-cover,
+  #play-btn, #play-btn svg, .stage-lyric-line,
+  .ctrl-btn, .fx-mini-btn, .home-chip {
+    animation: none !important;
+    transition: none !important
+  }
+  .queue-item:hover, .pl-card:hover, .pl-detail-row:hover, .search-result:hover,
+  .home-card:hover, .home-tile:hover, .ctrl-btn:hover, .fx-mini-btn:hover, .home-chip:hover {
+    transform: none
+  }
+}

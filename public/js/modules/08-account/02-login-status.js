@@ -101,9 +101,37 @@ function auditProviderVipState(provider, status) {
   writeProviderVipAuditState(state);
 }
 
+var neteaseLoginRetryTimer = null;
+var neteaseLoginRetryAttempt = 0;
+function scheduleNeteaseLoginStatusRetry() {
+  if (neteaseLoginRetryTimer) return;
+  // 开机后网络未就绪时登录校验容易先失败：退避重试，别一次失败就定格扫码界面。
+  var delays = [3000, 8000, 20000, 45000];
+  var delay = delays[Math.min(neteaseLoginRetryAttempt, delays.length - 1)];
+  neteaseLoginRetryAttempt += 1;
+  neteaseLoginRetryTimer = setTimeout(function () {
+    neteaseLoginRetryTimer = null;
+    refreshLoginStatus().catch(function (e) { console.warn('Netease login retry failed:', e); });
+  }, delay);
+}
+function neteaseLoginStatusPending(info) {
+  return !!(info && !info.loggedIn && info.hasCookie && (info.stale || info.statusPending));
+}
 async function refreshLoginStatus(force) {
   try {
     var info = await apiJson('/api/login/status?t=' + Date.now());
+    if (neteaseLoginStatusPending(info)) {
+      // Cookie 还在、只是没验成：保留已有登录态（或待验证态），不清空歌单、不弹扫码，稍后重试。
+      loginStatusChecked = true;
+      loginStatusCheckFailed = false;
+      loginStatus = loginStatus && loginStatus.loggedIn
+        ? Object.assign({}, loginStatus, { stale: true, hasCookie: true, statusPending: true })
+        : Object.assign({}, info, { stale: true, statusPending: true });
+      renderUserBtn();
+      scheduleNeteaseLoginStatusRetry();
+      return loginStatus;
+    }
+    neteaseLoginRetryAttempt = 0;
     loginStatusChecked = true;
     loginStatusCheckFailed = false;
     loginStatus = info || { loggedIn: false };
@@ -131,8 +159,17 @@ async function refreshLoginStatus(force) {
     loginStatusChecked = true;
     loginStatusCheckFailed = true;
     renderUserBtn();
+    scheduleNeteaseLoginStatusRetry();
     return null;
   }
+}
+function startNeteaseLoginStatusAutoRefresh() {
+  if (startNeteaseLoginStatusAutoRefresh._timer) return;
+  startNeteaseLoginStatusAutoRefresh._timer = setInterval(function () {
+    if (loginStatus && (loginStatus.loggedIn || loginStatus.hasCookie)) {
+      refreshLoginStatus().catch(function (e) { console.warn('Netease login auto refresh failed:', e); });
+    }
+  }, 45000);
 }
 
 function normalizeQQLoginStatus(info) {
@@ -415,7 +452,15 @@ function normalizeQishuiLoginStatus(info) {
 async function refreshQishuiLoginStatus() {
   try {
     var info = await apiJson('/api/qishui/status?t=' + Date.now());
-    if (info && info.error && !info.reauthRequired) throw new Error(info.error);
+    if (info && info.error && !info.reauthRequired && !(info.stale && qishuiLoginStatus && qishuiLoginStatus.loggedIn)) throw new Error(info.error);
+    if (info && !info.loggedIn && info.stale && !info.reauthRequired && qishuiLoginStatus && qishuiLoginStatus.loggedIn) {
+      // 暂时验不成不等于掉登录：保留账号身份标 stale，等 45 秒自动刷新复验。
+      qishuiLoginStatus = normalizeQishuiLoginStatus(Object.assign({}, qishuiLoginStatus, {
+        stale: true, membershipStale: true, playbackKeyReady: false
+      }));
+      renderUserBtn();
+      return qishuiLoginStatus;
+    }
     var prevLogged = !!qishuiLoginStatus.loggedIn;
     qishuiLoginStatus = normalizeQishuiLoginStatus(info);
     auditProviderVipState('qishui', qishuiLoginStatus);

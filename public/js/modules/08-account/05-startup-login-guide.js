@@ -111,7 +111,7 @@ function maybeRunStartupLoginGuide(source) {
   if (visualGuideActive) return;
   if (document.body.classList.contains('splash-active')) return;
   if (immersiveMode) return;
-  if (!loginStatusChecked || loginStatusCheckFailed || loginStatus.loggedIn || playing) return;
+  if (!loginStatusChecked || loginStatusCheckFailed || loginStatus.loggedIn || loginStatus.hasCookie || playing) return;
   var loginModal = document.getElementById('login-modal');
   var userModal = document.getElementById('user-modal');
   if ((loginModal && loginModal.classList.contains('show')) || (userModal && userModal.classList.contains('show'))) return;

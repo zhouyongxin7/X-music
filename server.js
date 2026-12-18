@@ -142,7 +142,7 @@ const CUEFIELD_FEEDBACK_FILE = process.env.CUEFIELD_FEEDBACK_FILE || path.join(_
 const LISTEN_SYNC_JOURNAL_FILE = process.env.XMUSIC_LISTEN_SYNC_FILE || path.join(__dirname, 'data', 'listen-sync-journal.json');
 const LISTEN_SYNC_JOURNAL_LIMIT = 600;
 const APP_PACKAGE = readPackageInfo();
-const APP_VERSION = process.env.XMUSIC_VERSION || APP_PACKAGE.version || '26.12.11';
+const APP_VERSION = process.env.XMUSIC_VERSION || APP_PACKAGE.version || '26.12.18';
 const UPDATE_CONFIG = readUpdateConfig(APP_PACKAGE);
 const qishuiAudioDecryptor = new TrackDecryptor();
 const qishuiAudioDecryptCache = new Map();
@@ -4434,8 +4434,14 @@ function isNeteaseAuthInvalidPayload(payload) {
   const msg = normalizeApiMessage(payload);
   return /未登录|需要登录|请先登录|login/i.test(msg) && code >= 300;
 }
+function neteaseLoginUnverifiedInfo() {
+  // Cookie 还在、只是这次没验成（开机后网络未就绪 / 超时 / 上游抖动）：
+  // 不能当成掉登录，否则界面会误弹扫码，而播放走 cookie 其实是正常的。
+  return { loggedIn: false, hasCookie: true, stale: true, statusPending: true, error: 'NETEASE_LOGIN_STATUS_UNVERIFIED', vipType: 0, vipLevel: 'none', isVip: false, isSvip: false, vipLabel: '无VIP' };
+}
 async function fetchNeteaseLoginInfo() {
   if (!userCookie) return { loggedIn: false, vipType: 0, vipLevel: 'none', isVip: false, isSvip: false, vipLabel: '无VIP' };
+  let authInvalid = false;
 
   // login_status 对二维码 cookie 的资料刷新通常更及时；失败时再降级到 user_account。
   try {
@@ -4446,6 +4452,7 @@ async function fetchNeteaseLoginInfo() {
     const account = data.account || body.account;
     const info = normalizeLoginInfo(profile, account, data);
     if (info.loggedIn) return await enrichNeteaseLoginInfo(info, profile, account, data);
+    if (isNeteaseAuthInvalidPayload(st) || isNeteaseAuthInvalidPayload(body)) authInvalid = true;
   } catch (e) {
     console.warn('[Login] login_status failed:', e.message);
   }
@@ -4455,12 +4462,17 @@ async function fetchNeteaseLoginInfo() {
     const body = acc.body || {};
     const info = normalizeLoginInfo(body.profile, body.account, body);
     if (info.loggedIn) return await enrichNeteaseLoginInfo(info, body.profile, body.account, body);
-    if (isNeteaseAuthInvalidPayload(acc)) saveCookie('');
-    return { loggedIn: false, hasCookie: !!userCookie, vipType: 0, vipLevel: 'none', isVip: false, isSvip: false, vipLabel: '无VIP' };
+    if (isNeteaseAuthInvalidPayload(acc)) authInvalid = true;
   } catch (e) {
     console.warn('[Login] account check failed:', e.message);
-    return { loggedIn: false, hasCookie: !!userCookie, vipType: 0, vipLevel: 'none', isVip: false, isSvip: false, vipLabel: '无VIP' };
   }
+
+  // 只有上游明确说登录失效才清 cookie 并报未登录；其余情况保留 cookie 待重试。
+  if (authInvalid) {
+    saveCookie('');
+    return { loggedIn: false, hasCookie: false, vipType: 0, vipLevel: 'none', isVip: false, isSvip: false, vipLabel: '无VIP' };
+  }
+  return neteaseLoginUnverifiedInfo();
 }
 const NETEASE_LOGIN_INFO_CACHE_TTL_MS = 30 * 1000;
 let neteaseLoginInfoCache = { cookie: '', at: 0, value: null, promise: null };
@@ -4475,7 +4487,8 @@ async function getLoginInfo() {
   }
   if (neteaseLoginInfoCache.cookie === cookieKey && neteaseLoginInfoCache.promise) return neteaseLoginInfoCache.promise;
   const request = fetchNeteaseLoginInfo().then(info => {
-    if (userCookie === cookieKey) {
+    // 待重试的未验证结果不进缓存，避免一次开机抖动把未登录定格 30 秒。
+    if (userCookie === cookieKey && !(info && info.statusPending)) {
       neteaseLoginInfoCache.cookie = cookieKey;
       neteaseLoginInfoCache.at = Date.now();
       neteaseLoginInfoCache.value = info;
